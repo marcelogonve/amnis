@@ -1,21 +1,57 @@
 #!/bin/sh
 # Builds Amnis.app, a macOS application bundle, from a release build.
 #
-# The bundle is signed ad hoc, which is enough to run it on the machine that
-# built it. Distributing it to other people needs a Developer ID signature.
+#   ./scripts/bundle-macos.sh              for the machine it runs on
+#   ./scripts/bundle-macos.sh --universal  for both Apple silicon and Intel
+#
+# The universal build needs both Rust targets:
+#
+#   rustup target add aarch64-apple-darwin x86_64-apple-darwin
+#
+# The bundle is signed ad hoc. That is enough to run it on the machine that
+# built it. Anywhere else macOS asks for confirmation before opening it,
+# because the signature is not tied to an Apple Developer ID.
 set -eu
 
 cd "$(dirname "$0")/.."
 
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-app=target/release/bundle/Amnis.app
 icon=crates/amnis/assets/icon/icon-1024.png
 
-cargo build --release -p amnis
+case "${1:-}" in
+"")
+    cargo build --release --locked -p amnis
+    out=target/release
+    ;;
+--universal)
+    for target in aarch64-apple-darwin x86_64-apple-darwin; do
+        cargo build --release --locked -p amnis --target "$target"
+    done
+    out=target/universal-apple-darwin/release
+    mkdir -p "$out"
+    lipo -create -output "$out/amnis" \
+        target/aarch64-apple-darwin/release/amnis \
+        target/x86_64-apple-darwin/release/amnis
+    ;;
+*)
+    echo "usage: $0 [--universal]" >&2
+    exit 2
+    ;;
+esac
 
+app=$out/bundle/Amnis.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp target/release/amnis "$app/Contents/MacOS/amnis"
+cp "$out/amnis" "$app/Contents/MacOS/amnis"
+
+# The licenses travel inside the bundle. The full list of third-party
+# licenses is only there when scripts/third-party-licenses.sh has been run.
+mkdir -p "$app/Contents/Resources/licenses"
+cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY.md \
+    crates/amnis/assets/fonts/Inter-LICENSE.txt "$app/Contents/Resources/licenses/"
+if [ -f THIRD-PARTY-LICENSES.txt ]; then
+    cp THIRD-PARTY-LICENSES.txt "$app/Contents/Resources/licenses/"
+fi
 
 iconset=$(mktemp -d)/Amnis.iconset
 mkdir -p "$iconset"

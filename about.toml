@@ -1,0 +1,35 @@
+# Settings for cargo-about, which lists the license of every library that is
+# compiled into a released build. The release workflow runs it; see
+# THIRD-PARTY.md for how to run it by hand.
+
+# The platforms Amnis is released for. Libraries used elsewhere are left out.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+]
+
+# Only what ends up in the executable counts.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# Licenses a dependency may be under. A library under any other license makes
+# the listing fail, which is the moment to decide whether it can be used.
+#
+# All of these are permissive, except for MPL-2.0, whose conditions only
+# concern changes to the files under it, which Amnis does not make. OFL-1.1
+# and Ubuntu-font-1.0 cover the fonts that egui embeds.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MPL-2.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "Unicode-3.0",
+    "Zlib",
+]
