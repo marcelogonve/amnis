@@ -14,10 +14,14 @@ mod support;
 
 use std::path::PathBuf;
 
+use amnis::App;
 use amnis_core::{EngineState, Event, Preview, Snapshot, ThemeChoice, TorrentSource};
 use eframe::egui::{Key, Modifiers};
 use egui_kittest::{Harness, kittest::Queryable as _};
-use support::{FakeBackend, Window, file, harness, sample_snapshot};
+use support::{
+    FakeBackend, WINDOW_SIZE, Window, file, harness, harness_with_title_bar, sample_snapshot,
+    settings,
+};
 
 fn output_dir() -> PathBuf {
     let dir = std::env::var_os("AMNIS_SCREENSHOT_DIR")
@@ -95,5 +99,14 @@ fn render_screens() {
         window.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
         window.run();
         save(&mut window, &format!("settings-{suffix}"));
+
+        let app = App::new(
+            FakeBackend::showing(sample_snapshot()),
+            settings(theme),
+            None,
+        );
+        let mut window = harness_with_title_bar(app, WINDOW_SIZE);
+        window.run();
+        save(&mut window, &format!("title-bar-{suffix}"));
     }
 }
