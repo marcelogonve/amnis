@@ -1,0 +1,129 @@
+//! The few things that differ between operating systems.
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use std::process::Command;
+use std::{
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
+
+use anyhow::Context as _;
+use eframe::egui::ViewportBuilder;
+
+/// Whether the toolbar is drawn inside the window's title bar.
+pub const INTEGRATED_TITLE_BAR: bool = cfg!(target_os = "macos");
+
+/// Width kept free for the window buttons when the title bar is integrated.
+///
+/// macOS draws its three buttons up to 69 points from the left edge.
+pub const WINDOW_BUTTONS_WIDTH: f32 = 80.0;
+
+/// Height of the toolbar when it is drawn inside the title bar.
+///
+/// macOS centres its window buttons 16 points below the top edge and they
+/// cannot be moved without native code, so the bar is kept low enough for
+/// its controls to sit on nearly the same line.
+pub const INTEGRATED_TOOLBAR_HEIGHT: f32 = 38.0;
+
+/// How the action that shows a download in the file manager is called.
+pub const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else if cfg!(target_os = "windows") {
+    "Show in Explorer"
+} else {
+    "Show in folder"
+};
+
+/// The window the application starts with.
+pub fn viewport() -> ViewportBuilder {
+    let mut viewport = ViewportBuilder::default()
+        .with_title("Amnis")
+        .with_app_id("amnis")
+        .with_inner_size([960.0, 640.0])
+        .with_min_inner_size([640.0, 400.0])
+        .with_drag_and_drop(true);
+    // The icon is part of the program, so a failure to decode it would be a
+    // defect caught in development. The window is still usable without it.
+    match eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/icon-256.png")) {
+        Ok(icon) => viewport = viewport.with_icon(icon),
+        Err(error) => tracing::warn!("the window icon could not be decoded: {error}"),
+    }
+    if INTEGRATED_TITLE_BAR {
+        viewport
+            .with_fullsize_content_view(true)
+            .with_titlebar_shown(false)
+            .with_title_shown(false)
+    } else {
+        viewport
+    }
+}
+
+/// The home folder of the current user.
+pub fn home_dir() -> Option<PathBuf> {
+    static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
+    HOME.get_or_init(std::env::home_dir).clone()
+}
+
+/// Shows `path` in the system file manager, selecting it where possible.
+///
+/// A download that has not written anything yet has no file to show, so the
+/// closest folder that exists is opened instead.
+pub fn reveal(path: &Path) -> anyhow::Result<()> {
+    if path.exists() {
+        return reveal_existing(path);
+    }
+    let folder = path
+        .ancestors()
+        .skip(1)
+        .find(|ancestor| ancestor.is_dir())
+        .with_context(|| format!("{} does not exist yet", path.display()))?;
+    open::that_detached(folder).with_context(|| format!("could not open {}", folder.display()))
+}
+
+#[cfg(target_os = "macos")]
+fn reveal_existing(path: &Path) -> anyhow::Result<()> {
+    Command::new("open")
+        .arg("-R")
+        .arg(path)
+        .spawn()
+        .map(drop)
+        .context("could not open Finder")
+}
+
+#[cfg(target_os = "windows")]
+fn reveal_existing(path: &Path) -> anyhow::Result<()> {
+    Command::new("explorer")
+        .arg("/select,")
+        .arg(path)
+        .spawn()
+        .map(drop)
+        .context("could not open Explorer")
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn reveal_existing(path: &Path) -> anyhow::Result<()> {
+    // There is no portable way to select a file, so its folder is opened.
+    let folder = if path.is_dir() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    open::that_detached(folder).with_context(|| format!("could not open {}", folder.display()))
+}
+
+/// Asks the user for one or more `.torrent` files.
+pub fn pick_torrent_files() -> Vec<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Add torrent")
+        .add_filter("Torrent files", &["torrent"])
+        .pick_files()
+        .unwrap_or_default()
+}
+
+/// Asks the user for a folder, starting the dialog at `start`.
+pub fn pick_folder(start: &Path) -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Choose a folder")
+        .set_directory(start)
+        .pick_folder()
+}

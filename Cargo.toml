@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = ["crates/amnis-core", "crates/amnis"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/marcelogonve/amnis"
+authors = ["Marcelo Vega"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# Hashing and networking are too slow to exercise in an unoptimised build, so
+# dependencies are always optimised while the workspace crates stay debuggable.
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,33 @@
+[package]
+name = "amnis"
+description = "A minimalist, cross-platform BitTorrent client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+amnis-core = { path = "../amnis-core" }
+anyhow = "1"
+eframe = "0.38"
+egui-phosphor = "0.15"
+open = "5"
+rfd = "0.18"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+amnis-core = { path = "../amnis-core", features = ["test-util"] }
+egui_kittest = { version = "0.38", features = ["eframe", "snapshot", "wgpu"] }
+# Only used by the example that draws the application icon.
+image = { version = "0.25", default-features = false, features = ["png"] }
+# Only used to seed a torrent for the end-to-end test.
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[lints]
+workspace = true

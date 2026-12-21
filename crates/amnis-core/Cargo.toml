@@ -1,0 +1,31 @@
+[package]
+name = "amnis-core"
+description = "Engine, settings and domain model for the Amnis BitTorrent client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+bytes = "1"
+directories = "6"
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs"] }
+tracing = "0.1"
+
+[features]
+# Constructors for values that are otherwise only produced by a running
+# engine, for front ends that want to test against a stand-in backend.
+test-util = []
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
