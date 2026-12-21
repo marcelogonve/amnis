@@ -1,5 +1,6 @@
 # Build output
 /target/
+/THIRD-PARTY-LICENSES.txt
 
 # Notes for coding assistants, kept local
 CLAUDE.md
