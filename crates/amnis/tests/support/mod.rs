@@ -91,12 +91,23 @@ pub fn harness(backend: Arc<FakeBackend>, theme_choice: ThemeChoice) -> Harness<
 /// The toolbar is laid out the same way on every platform, so that tests
 /// and images do not depend on where they are produced.
 pub fn harness_for(app: App, size: egui::Vec2) -> Harness<'static, Window> {
+    build(app.with_integrated_title_bar(false), size)
+}
+
+/// Like [`harness_for`], with the toolbar laid out inside the title bar as
+/// it is on macOS. The window buttons themselves belong to the system and
+/// are not part of what is drawn.
+pub fn harness_with_title_bar(app: App, size: egui::Vec2) -> Harness<'static, Window> {
+    build(app.with_integrated_title_bar(true), size)
+}
+
+fn build(app: App, size: egui::Vec2) -> Harness<'static, Window> {
     Harness::builder()
         .with_size(size)
         .with_pixels_per_point(2.0)
         .build_eframe(|creation| {
             theme::install(&creation.egui_ctx);
-            Window(app.with_integrated_title_bar(false))
+            Window(app)
         })
 }
 

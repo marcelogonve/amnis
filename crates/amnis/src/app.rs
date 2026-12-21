@@ -360,12 +360,19 @@ impl App {
         let ctx = ui.ctx().clone();
         let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
         if self.integrated_title_bar {
-            // The bar doubles as the title bar, so its background moves the
-            // window. Added first so that the controls take priority. The
-            // system itself zooms the window on a double click.
-            let background =
-                ui.interact(ui.max_rect(), ui.scope_id().with("window"), Sense::drag());
-            if background.drag_started() {
+            // The bar doubles as the title bar. With the content drawn under
+            // it the system no longer moves or zooms the window from there,
+            // so the background does. It is added first, which gives the
+            // controls on top of it priority.
+            let background = ui.interact(
+                ui.max_rect(),
+                ui.scope_id().with("window"),
+                Sense::click_and_drag(),
+            );
+            if background.double_clicked() {
+                let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+                ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+            } else if background.drag_started() {
                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             }
         }
