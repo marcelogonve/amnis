@@ -1,0 +1,28 @@
+# Dependabot opens pull requests that update what Amnis is built from. They
+# target develop, like every other change.
+version: 2
+updates:
+  # The Rust libraries. Compatible updates come together in one pull request a
+  # week, so that they are tried together. An update that may break something
+  # comes on its own.
+  - package-ecosystem: cargo
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: weekly
+    groups:
+      rust-libraries:
+        update-types:
+          - minor
+          - patch
+
+  # The actions the workflows run, including the ones pinned to a commit.
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
