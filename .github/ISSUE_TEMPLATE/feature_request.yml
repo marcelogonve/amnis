@@ -1,0 +1,28 @@
+name: Feature request
+description: Something Amnis does not do yet.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Amnis aims to stay small: one window, one list, few settings. Not every request will be taken up, but all of them are read.
+
+        If you are not sure yet what you are asking for, a [discussion](https://github.com/marcelogonve/amnis/discussions) is a better place to start.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the situation, not the solution. What can you not do today, or what takes too many steps?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like Amnis to do?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: How do you manage today?
+      description: Another client that does this, or a way around it that you use.

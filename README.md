@@ -187,6 +187,15 @@ Amnis is young. These are the next things on the list:
 - Tracker and peer details.
 - Applying network settings without a restart.
 
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md)
+explains how changes get in, and taking part means following the
+[code of conduct](CODE_OF_CONDUCT.md).
+
+If you have found a security problem, please report it privately, as described
+in [SECURITY.md](SECURITY.md).
+
 ## Responsible use
 
 BitTorrent is a general-purpose way of moving files. Use Amnis only for
