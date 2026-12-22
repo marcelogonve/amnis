@@ -30,8 +30,47 @@ bundled extras. It runs on macOS, Windows and Linux from a single code base.
 
 ## Getting Amnis
 
-There are no packaged downloads yet, so Amnis is built from source. You need
-[Rust](https://www.rust-lang.org/tools/install) 1.95 or newer.
+Download the package for your system from the
+[latest release](https://github.com/marcelogonve/amnis/releases/latest):
+
+| System | Package | What to do with it |
+| --- | --- | --- |
+| macOS 11 or later, Apple silicon and Intel | `amnis-<version>-macos-universal.zip` | Unzip it and move Amnis to Applications. |
+| Windows 10 or later, 64-bit | `amnis-<version>-windows-x86_64.zip` | Unzip it and run `amnis.exe`. |
+| Linux, 64-bit | `amnis-<version>-linux-x86_64.tar.gz` | Unpack it and run `amnis`. |
+
+There is no installer and nothing else to install: Amnis is a single
+executable on every system. Each release also has a `SHA256SUMS` file to
+check a download against.
+
+### First launch
+
+Amnis is not signed with a paid developer certificate, so macOS and Windows
+ask for confirmation the first time it is opened. That is expected, and it
+only happens once.
+
+**macOS.** Open Amnis and dismiss the warning. Then open System Settings, go
+to Privacy & Security, scroll down to Security and click Open Anyway next to
+the note about Amnis. On macOS 14 and earlier, Control-click Amnis and choose
+Open instead. This command does the same on every version, if you prefer the
+Terminal:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Amnis.app
+```
+
+**Windows.** In the "Windows protected your PC" window, click More info and
+then Run anyway.
+
+**Linux.** There is nothing to confirm. Amnis needs a desktop running X11 or
+Wayland and glibc 2.35 or newer, which Ubuntu 22.04, Debian 12, Fedora 36 and
+anything more recent have. The file and folder choosers are provided by the
+desktop through `xdg-desktop-portal`, which every major desktop environment
+ships.
+
+### Building from source
+
+You need [Rust](https://www.rust-lang.org/tools/install) 1.95 or newer.
 
 ```sh
 git clone https://github.com/marcelogonve/amnis.git
@@ -48,9 +87,6 @@ On macOS you can also build an application bundle with a Dock icon:
 ./scripts/bundle-macos.sh
 open target/release/bundle/Amnis.app
 ```
-
-On Linux, the file and folder choosers are provided by the desktop through
-`xdg-desktop-portal`, which every major desktop environment ships.
 
 ## Using it
 
@@ -131,11 +167,19 @@ The images in this document are rendered from the same code:
 AMNIS_SCREENSHOT_DIR=docs/images cargo test -p amnis --test screenshots -- --ignored
 ```
 
+### Releases
+
+A release is a tag on `master` named after the version in `Cargo.toml`, such
+as `v0.1.0`. Pushing the tag makes the
+[release workflow](.github/workflows/release.yml) build the packages for the
+three systems and publish them. A pull request that changes the packaging
+builds the same packages without publishing them, and they can be downloaded
+from the page of that run.
+
 ## Roadmap
 
 Amnis is young. These are the next things on the list:
 
-- Packaged downloads for the three platforms.
 - Opening magnet links and `.torrent` files from the browser and the file
   manager.
 - A notification when a download completes.

@@ -32,5 +32,16 @@ Amnis links a number of open-source Rust libraries. The most important are:
   toolkit, MIT or Apache License 2.0.
 - [Tokio](https://tokio.rs), the asynchronous runtime, MIT License.
 
-The complete list, with exact versions, is recorded in `Cargo.lock`. Each
-library is used under the license declared in its own package.
+Each library is used under the license declared in its own package. The
+complete list, with the text of every license, is the file
+`THIRD-PARTY-LICENSES.txt` that comes with each released package. It is
+generated from `Cargo.lock` with
+[cargo-about](https://github.com/EmbarkStudios/cargo-about):
+
+```sh
+cargo install cargo-about
+./scripts/third-party-licenses.sh
+```
+
+`about.toml` names the licenses that a dependency may be under. A library
+under any other license makes the listing fail, and with it the release.

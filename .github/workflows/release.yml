@@ -1,0 +1,193 @@
+name: Release
+
+# Builds the packages people download. Pushing a tag such as v0.1.0 publishes
+# them as a GitHub release. A pull request that touches the packaging builds
+# them without publishing anything, so that changes are tried before a
+# release depends on them.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/**
+      - about.toml
+      - about.hbs
+      # A new dependency may come under a license that is not accepted yet.
+      - Cargo.lock
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  licenses:
+    name: List third-party licenses
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # The tool is pinned by checksum, since it is downloaded ready to run.
+      CARGO_ABOUT_VERSION: 0.9.3
+      CARGO_ABOUT_SHA256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-about
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="cargo-about-$CARGO_ABOUT_VERSION-x86_64-unknown-linux-musl"
+          gh release download "$CARGO_ABOUT_VERSION" \
+            --repo EmbarkStudios/cargo-about \
+            --pattern "$archive.tar.gz" \
+            --dir "$RUNNER_TEMP"
+          echo "$CARGO_ABOUT_SHA256  $RUNNER_TEMP/$archive.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$archive" >> "$GITHUB_PATH"
+      - name: List the licenses
+        run: ./scripts/third-party-licenses.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: third-party-licenses
+          path: THIRD-PARTY-LICENSES.txt
+          if-no-files-found: error
+
+  package:
+    name: Package for ${{ matrix.name }}
+    needs: licenses
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+            suffix: macos-universal.zip
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - name: Windows
+            os: windows-latest
+            suffix: windows-x86_64.zip
+          - name: Linux
+            # The oldest image on offer, so that the executable also runs on
+            # distributions that ship an older C library.
+            os: ubuntu-22.04
+            suffix: linux-x86_64.tar.gz
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
+        with:
+          name: third-party-licenses
+      - name: Name the package
+        id: package
+        shell: bash
+        env:
+          SUFFIX: ${{ matrix.suffix }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
+            exit 1
+          fi
+          echo "file=amnis-$version-$SUFFIX" >> "$GITHUB_OUTPUT"
+      - name: Build and package for macOS
+        if: runner.os == 'macOS'
+        env:
+          PACKAGE: ${{ steps.package.outputs.file }}
+        run: |
+          ./scripts/bundle-macos.sh --universal
+          app=target/universal-apple-darwin/release/bundle/Amnis.app
+          for arch in arm64 x86_64; do
+            lipo "$app/Contents/MacOS/amnis" -verify_arch "$arch"
+          done
+          codesign --verify --strict "$app"
+          # Unlike zip, ditto keeps what the signature of the bundle covers.
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$PACKAGE"
+      - name: Build and package for Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          PACKAGE: ${{ steps.package.outputs.file }}
+          # Links the C runtime into the executable. Without this it would
+          # only start on computers that have the Visual C++ runtime installed.
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo build --release --locked -p amnis
+          mkdir -p staging/Amnis/licenses
+          cp target/release/amnis.exe staging/Amnis/
+          cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY.md THIRD-PARTY-LICENSES.txt \
+            crates/amnis/assets/fonts/Inter-LICENSE.txt staging/Amnis/licenses/
+          cd staging
+          7z a -tzip "../$PACKAGE" Amnis
+      - name: Build and package for Linux
+        if: runner.os == 'Linux'
+        env:
+          PACKAGE: ${{ steps.package.outputs.file }}
+        run: |
+          cargo build --release --locked -p amnis
+          mkdir -p staging/amnis/licenses
+          cp target/release/amnis staging/amnis/
+          cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY.md THIRD-PARTY-LICENSES.txt \
+            crates/amnis/assets/fonts/Inter-LICENSE.txt staging/amnis/licenses/
+          tar -C staging -czf "$PACKAGE" amnis
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.package.outputs.file }}
+          path: ${{ steps.package.outputs.file }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check that the tag is on master
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::Releases are made from master, and $GITHUB_REF_NAME is not on it"
+            exit 1
+          fi
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: amnis-*
+          path: packages
+          merge-multiple: true
+      - name: Write the checksums
+        working-directory: packages
+        run: sha256sum amnis-* | tee SHA256SUMS
+      - name: Create the release
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          readme="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/README.md"
+          cat > "$RUNNER_TEMP/notes.md" <<NOTES
+          The macOS and Windows builds are not signed with a paid certificate, so both systems ask for confirmation the first time Amnis is opened. The [README]($readme#first-launch) explains what to do. \`SHA256SUMS\` lets you check a download.
+          NOTES
+          set -- "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --title "Amnis ${GITHUB_REF_NAME#v}" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --generate-notes
+          # A version such as 0.2.0-beta.1 is published as a pre-release.
+          case "$GITHUB_REF_NAME" in
+            *-*) set -- "$@" --prerelease ;;
+          esac
+          gh release create "$@" amnis-* SHA256SUMS
