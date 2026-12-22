@@ -16,6 +16,9 @@ on:
       # A new dependency may come under a license that is not accepted yet.
       - Cargo.lock
 
+# Actions that are not GitHub's own are pinned to a commit, so that a tag or
+# branch that moves upstream cannot change what runs here. Dependabot proposes
+# the updates.
 permissions:
   contents: read
 
@@ -37,7 +40,9 @@ jobs:
       CARGO_ABOUT_SHA256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
       - name: Install cargo-about
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,10 +86,11 @@ jobs:
             suffix: linux-x86_64.tar.gz
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           targets: ${{ matrix.targets }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/download-artifact@v8
         with:
           name: third-party-licenses
