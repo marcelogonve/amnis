@@ -19,6 +19,9 @@ rfd = "0.18"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+amnis-macos = { path = "../amnis-macos" }
+
 [dev-dependencies]
 amnis-core = { path = "../amnis-core", features = ["test-util"] }
 egui_kittest = { version = "0.38", features = ["eframe", "snapshot", "wgpu"] }

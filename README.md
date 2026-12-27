@@ -134,7 +134,7 @@ Two environment variables change this behaviour:
 
 ## How it is built
 
-The workspace has two crates:
+The workspace has three crates:
 
 - `amnis-core` contains everything that is not user interface: settings,
   paths, formatting and the engine. The engine runs a
@@ -144,6 +144,9 @@ The workspace has two crates:
 - `amnis` is the window, drawn with [egui](https://github.com/emilk/egui). It
   only ever draws the latest snapshot and sends commands, so the interface
   never waits on the network or the disk.
+- `amnis-macos` holds the few things macOS only tells an application through
+  its Objective-C interfaces, such as a click on the Dock icon. It is the one
+  crate where `unsafe` is allowed, and it is empty on other systems.
 
 ## Development
 

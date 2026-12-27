@@ -1,0 +1,47 @@
+[package]
+name = "amnis-macos"
+description = "The parts of Amnis that have to talk to macOS directly"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+# Everything in this crate is for macOS. On other systems it is empty.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSResponder",
+    "NSWindow",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSAppleEventDescriptor",
+    "NSAppleEventManager",
+    "NSArray",
+    "NSEnumerator",
+    "NSProcessInfo",
+    "NSString",
+    "NSThread",
+] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "std",
+    "CATransaction",
+] }
+tracing = "0.1"
+
+# This is the one crate of the workspace that may contain `unsafe`, so it
+# does not take the workspace lints, which forbid it. In exchange every
+# unsafe block has to say why it is sound.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+undocumented_unsafe_blocks = "deny"
