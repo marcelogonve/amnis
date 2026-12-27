@@ -25,6 +25,13 @@ pub const WINDOW_BUTTONS_WIDTH: f32 = 80.0;
 /// its controls to sit on nearly the same line.
 pub const INTEGRATED_TOOLBAR_HEIGHT: f32 = 38.0;
 
+/// Whether closing the window leaves the application running.
+///
+/// On macOS an application outlives its windows: the red button puts the
+/// window away and the Dock icon brings it back. Elsewhere nothing would
+/// lead back to a hidden window, so closing it quits.
+pub const STAYS_OPEN_WITHOUT_WINDOW: bool = cfg!(target_os = "macos");
+
 /// Whether the window has to be drawn again for a moment after it changes
 /// size.
 ///
@@ -65,6 +72,25 @@ pub fn viewport() -> ViewportBuilder {
     } else {
         viewport
     }
+}
+
+/// Gets the application ready to run without its window. Call it once the
+/// window exists.
+pub fn prepare_to_run_without_window() {
+    #[cfg(target_os = "macos")]
+    {
+        amnis_macos::show_window_on_reopen();
+        amnis_macos::keep_working_while_hidden();
+    }
+}
+
+/// Takes the window off the screen without waiting for the next frame.
+///
+/// Only macOS needs it, where quitting from the menu or the Dock does not go
+/// through the window. Elsewhere the frame that closes the window hides it.
+pub fn hide_window_now() {
+    #[cfg(target_os = "macos")]
+    amnis_macos::hide_windows();
 }
 
 /// Maximizes the window, or puts it back to the size it had before.

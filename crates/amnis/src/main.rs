@@ -41,6 +41,7 @@ fn main() -> anyhow::Result<()> {
         options,
         Box::new(move |creation| {
             theme::install(&creation.egui_ctx);
+            platform::prepare_to_run_without_window();
             let ctx = creation.egui_ctx.clone();
             let engine = Arc::new(Engine::start(
                 EngineConfig::from_settings(&settings, &paths),
@@ -80,7 +81,9 @@ impl eframe::App for Window {
     }
 
     fn on_exit(&mut self) {
-        // Stops the session so that resume data is written before leaving.
+        // Stopping the session writes the resume data, and takes about a
+        // second. The window goes first so that quitting feels immediate.
+        platform::hide_window_now();
         self.engine.shutdown();
     }
 }

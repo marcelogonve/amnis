@@ -114,6 +114,10 @@ amnis ~/Downloads/example.torrent
 
 On macOS, use `Cmd` in place of `Ctrl`.
 
+On macOS, closing the window does not stop Amnis: transfers go on, and a click
+on its icon in the Dock brings the window back. `Cmd+W` closes the window and
+`Cmd+Q` quits. On Windows and Linux, closing the window quits Amnis.
+
 ## Where things are kept
 
 | | macOS | Linux | Windows |
@@ -186,6 +190,8 @@ Amnis is young. These are the next things on the list:
 - Opening magnet links and `.torrent` files from the browser and the file
   manager.
 - A notification when a download completes.
+- Running in the background on Windows and Linux too, behind an icon in the
+  system tray.
 - Sorting the list, and per-torrent speed limits.
 - Tracker and peer details.
 - Applying network settings without a restart.
