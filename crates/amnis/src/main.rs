@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use amnis::{App, platform, theme};
+use amnis::{App, Lifecycle, platform, theme};
 use amnis_core::{Engine, EngineConfig, Paths, Settings, TorrentSource};
 use anyhow::Context as _;
 use eframe::egui;
@@ -50,7 +50,11 @@ fn main() -> anyhow::Result<()> {
             for source in sources {
                 app.open_source(source);
             }
-            Ok(Box::new(Window { app, engine }))
+            Ok(Box::new(Window {
+                app,
+                engine,
+                lifecycle: Lifecycle::for_platform(),
+            }))
         }),
     )
     .map_err(|error| anyhow::anyhow!("{error}"))
@@ -61,9 +65,16 @@ fn main() -> anyhow::Result<()> {
 struct Window {
     app: App,
     engine: Arc<Engine>,
+    lifecycle: Lifecycle,
 }
 
 impl eframe::App for Window {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // This runs before every frame, and on its own while the window is
+        // hidden or covered, when `ui` is not called.
+        self.lifecycle.frame(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.app.show(ui);
     }
