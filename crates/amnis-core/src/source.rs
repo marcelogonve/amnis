@@ -21,8 +21,9 @@ impl TorrentSource {
     /// argument.
     ///
     /// Accepts magnet links, bare info hashes, HTTP(S) addresses and paths to
-    /// `.torrent` files. A link is found even when surrounded by other text;
-    /// the first one wins. Returns `None` when nothing looks like a torrent.
+    /// `.torrent` files, also written as a `file:` address. A link is found
+    /// even when surrounded by other text; the first one wins. Returns `None`
+    /// when nothing looks like a torrent.
     pub fn parse(input: &str) -> Option<Self> {
         let input = input.trim();
         if input.is_empty() {
@@ -67,8 +68,10 @@ impl TorrentSource {
     }
 
     fn parse_file(text: &str) -> Option<Self> {
-        let path = text.strip_prefix("file://").unwrap_or(text);
-        Self::from_path(Path::new(path))
+        match file_address(text) {
+            Some(address) => Self::from_path(&local_path(address)?),
+            None => Self::from_path(Path::new(text)),
+        }
     }
 
     /// Builds a source from a path handed over by the system, for example a
@@ -93,6 +96,56 @@ impl TorrentSource {
     }
 }
 
+/// What follows `file:` in `text`, if it is the address of a file.
+fn file_address(text: &str) -> Option<&str> {
+    const SCHEME: &str = "file:";
+
+    let scheme = text.get(..SCHEME.len())?;
+    let address = &text[SCHEME.len()..];
+    (scheme.eq_ignore_ascii_case(SCHEME) && address.starts_with('/')).then_some(address)
+}
+
+/// The path that the address of a file on this computer stands for.
+///
+/// This is how the launchers of Linux desktops hand over a file. Every byte
+/// of its name that is not a plain character is written as a percent sign and
+/// two hexadecimal digits, so the name need not be text once it is decoded.
+/// The address of a file on another computer is not accepted.
+fn local_path(address: &str) -> Option<PathBuf> {
+    let path = match address.strip_prefix("//") {
+        Some(rest) => {
+            let (host, path) = rest.split_at(rest.find('/')?);
+            (host.is_empty() || host.eq_ignore_ascii_case("localhost")).then_some(path)?
+        }
+        // The part that names the computer may be left out altogether.
+        None => address,
+    };
+    let bytes = percent_decode(path);
+    // No name of a file holds a zero byte.
+    if bytes.contains(&0) {
+        return None;
+    }
+    decoded_path(bytes)
+}
+
+#[cfg(unix)]
+fn decoded_path(bytes: Vec<u8>) -> Option<PathBuf> {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt as _};
+
+    Some(PathBuf::from(OsString::from_vec(bytes)))
+}
+
+#[cfg(not(unix))]
+fn decoded_path(bytes: Vec<u8>) -> Option<PathBuf> {
+    let path = String::from_utf8(bytes).ok()?;
+    // `/C:/Users/me` stands for `C:\Users\me`.
+    let path = match path.as_bytes() {
+        [b'/', drive, b':', ..] if drive.is_ascii_alphabetic() => &path[1..],
+        _ => &path,
+    };
+    Some(PathBuf::from(path.replace('/', "\\")))
+}
+
 /// A version 1 info hash written as 40 hexadecimal digits.
 fn is_info_hash(text: &str) -> bool {
     text.len() == 40 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -105,7 +158,9 @@ fn magnet_name(link: &str) -> Option<String> {
         .split('&')
         .filter_map(|pair| pair.split_once('='))
         .find(|(key, value)| *key == "dn" && !value.is_empty())
-        .map(|(_, value)| percent_decode(value))
+        // In this part of a link a plus sign stands for a space.
+        .map(|(_, value)| percent_decode(&value.replace('+', " ")))
+        .map(|name| String::from_utf8_lossy(&name).into_owned())
 }
 
 /// Builds a magnet link for an info hash.
@@ -135,7 +190,9 @@ fn percent_encode(text: &str) -> String {
     out
 }
 
-fn percent_decode(text: &str) -> String {
+/// Puts back the bytes written as a percent sign and two hexadecimal digits.
+/// A percent sign that is followed by anything else is kept as it is.
+fn percent_decode(text: &str) -> Vec<u8> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -143,6 +200,7 @@ fn percent_decode(text: &str) -> String {
         let decoded = (bytes[index] == b'%')
             .then(|| bytes.get(index + 1..index + 3))
             .flatten()
+            .filter(|hex| hex.iter().all(u8::is_ascii_hexdigit))
             .and_then(|hex| std::str::from_utf8(hex).ok())
             .and_then(|hex| u8::from_str_radix(hex, 16).ok());
         match decoded {
@@ -151,16 +209,12 @@ fn percent_decode(text: &str) -> String {
                 index += 3;
             }
             None => {
-                out.push(if bytes[index] == b'+' {
-                    b' '
-                } else {
-                    bytes[index]
-                });
+                out.push(bytes[index]);
                 index += 1;
             }
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 #[cfg(test)]
@@ -267,6 +321,82 @@ mod tests {
             TorrentSource::from_argument(OsStr::from_bytes(b"/tmp/caf\xe9.iso")),
             None
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_address_of_a_file_is_read_as_its_path() {
+        // This is how a launcher on Linux hands over a file.
+        assert_eq!(
+            TorrentSource::parse("file:///home/me/My%20Files/caf%C3%A9%2013.torrent"),
+            Some(TorrentSource::File(PathBuf::from(
+                "/home/me/My Files/caf\u{e9} 13.torrent"
+            )))
+        );
+        for address in [
+            "file://localhost/tmp/a.torrent",
+            "file:/tmp/a.torrent",
+            "FILE:///tmp/a.torrent",
+        ] {
+            assert_eq!(
+                TorrentSource::parse(address),
+                Some(TorrentSource::File(PathBuf::from("/tmp/a.torrent"))),
+                "{address}"
+            );
+        }
+        // A percent sign that does not start two hexadecimal digits is part
+        // of the name.
+        for name in [
+            "100%.torrent",
+            "a%zz.torrent",
+            "a%+1.torrent",
+            "a+b.torrent",
+        ] {
+            assert_eq!(
+                TorrentSource::parse(&format!("file:///tmp/{name}")),
+                Some(TorrentSource::File(Path::new("/tmp").join(name))),
+                "{name}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_address_of_a_file_may_name_one_that_is_not_text() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let name = OsStr::from_bytes(b"/tmp/caf\xe9.torrent");
+        assert_eq!(
+            TorrentSource::from_argument(OsStr::new("file:///tmp/caf%E9.torrent")),
+            Some(TorrentSource::File(PathBuf::from(name)))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_address_of_a_file_is_read_as_its_path() {
+        assert_eq!(
+            TorrentSource::parse("file:///C:/Users/me/My%20Files/debian.torrent"),
+            Some(TorrentSource::File(PathBuf::from(
+                r"C:\Users\me\My Files\debian.torrent"
+            )))
+        );
+    }
+
+    #[test]
+    fn addresses_of_files_that_are_not_torrents_on_this_computer_are_rejected() {
+        for address in [
+            // On another computer.
+            "file://example.org/share/a.torrent",
+            // No path after the name of the computer.
+            "file://a.torrent",
+            // Not a torrent.
+            "file:///tmp/a.iso",
+            // No name of a file holds a zero byte.
+            "file:///tmp/a%00.torrent",
+        ] {
+            assert_eq!(TorrentSource::parse(address), None, "{address}");
+        }
     }
 
     #[test]
