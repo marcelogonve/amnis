@@ -3,6 +3,10 @@
 # application menu and its icon. Once that is done the desktop offers Amnis
 # for torrent files and magnet links.
 set -eu
+# Paths are compared and rewritten byte by byte, whatever the language of the
+# account.
+LC_ALL=C
+export LC_ALL
 
 usage() {
   cat <<'USAGE'
@@ -106,15 +110,25 @@ chmod 644 "$icon"
 
 # The menu entry names the program by its full path, because ~/.local/bin is
 # not on the path of every desktop. In a desktop entry a backslash is written
-# twice, and so is a percent sign in the command. The command is also put in
-# quotes, inside which a quote, a backtick, a dollar sign and a backslash each
-# take a backslash in front.
+# twice.
 plain=$(printf '%s\n' "$program" | sed -e 's/\\/\\\\/g')
-quoted=$(printf '%s\n' "$program" |
-  sed -e 's/\\/\\\\\\\\/g' -e 's/["`$]/\\\\&/g' -e 's/%/%%/g')
+case $program in
+  *[!A-Za-z0-9/._+:@,-]*)
+    # In the command a path with anything else in it, such as a space, has to
+    # be put in quotes. Inside them a quote, a backtick, a dollar sign and a
+    # backslash each take a backslash in front, and a percent sign is written
+    # twice.
+    quoted=$(printf '%s\n' "$program" |
+      sed -e 's/\\/\\\\\\\\/g' -e 's/["`$]/\\\\&/g' -e 's/%/%%/g')
+    launch="\"$quoted\""
+    ;;
+  # Most paths need no quotes and are written without them, the form that
+  # every program which reads menu entries understands.
+  *) launch=$program ;;
+esac
 while IFS= read -r line; do
   case $line in
-    Exec=*) printf 'Exec="%s" %%U\n' "$quoted" ;;
+    Exec=*) printf 'Exec=%s %%U\n' "$launch" ;;
     TryExec=*) printf 'TryExec=%s\n' "$plain" ;;
     *) printf '%s\n' "$line" ;;
   esac

@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Version=1.5
+Version=1.0
 Name=Amnis
 GenericName=BitTorrent Client
 Comment=Download and share files over BitTorrent
@@ -17,4 +17,8 @@ Keywords=torrent;magnet;download;p2p;
 # show as a program that is still starting.
 StartupNotify=false
 StartupWMClass=amnis
-SingleMainWindow=true
+# Amnis has one window, so a desktop need not offer to open another. The
+# format has SingleMainWindow for this since its version 1.5, which the
+# validator that distributions still in use come with rejects. This is the
+# older key for the same thing, from GNOME, and KDE reads it as well.
+X-GNOME-SingleWindow=true

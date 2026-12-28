@@ -171,7 +171,7 @@ jobs:
           test -x "$HOME/.local/bin/amnis"
           test -f "$HOME/.local/share/icons/hicolor/256x256/apps/amnis.png"
           desktop-file-validate "$entry"
-          grep -Fx "Exec=\"$HOME/.local/bin/amnis\" %U" "$entry"
+          grep -Fx "Exec=$HOME/.local/bin/amnis %U" "$entry"
           types="application/x-bittorrent x-scheme-handler/magnet"
           for type in $types; do
             grep -Fx "$type=amnis.desktop;" "$HOME/.local/share/applications/mimeinfo.cache"
@@ -187,6 +187,15 @@ jobs:
           "$RUNNER_TEMP/unpacked/amnis/install.sh" --uninstall
           test ! -e "$HOME/.local/bin/amnis"
           test ! -e "$entry"
+
+          # In a folder whose name needs it, the entry puts the program in
+          # quotes.
+          export HOME="$RUNNER_TEMP/a home"
+          mkdir "$HOME"
+          entry="$HOME/.local/share/applications/amnis.desktop"
+          "$RUNNER_TEMP/unpacked/amnis/install.sh"
+          desktop-file-validate "$entry"
+          grep -Fx "Exec=\"$HOME/.local/bin/amnis\" %U" "$entry"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.package.outputs.file }}
