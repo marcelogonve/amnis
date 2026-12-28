@@ -7,12 +7,14 @@
 
 pub mod engine;
 pub mod format;
+pub mod instance;
 pub mod model;
 pub mod paths;
 pub mod settings;
 pub mod source;
 
 pub use engine::{Backend, Command, Engine, EngineConfig, Event};
+pub use instance::{Claim, Instance};
 pub use model::{
     AddRequest, EngineState, FileEntry, PeerCounts, Preview, Snapshot, TorrentId, TorrentInfo,
     TorrentSnapshot, TorrentStatus,

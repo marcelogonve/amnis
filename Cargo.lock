@@ -188,6 +188,7 @@ dependencies = [
  "anyhow",
  "bytes",
  "directories",
+ "getrandom 0.4.4",
  "librqbit",
  "serde",
  "serde_json",
