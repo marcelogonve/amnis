@@ -25,6 +25,8 @@ bundled extras. It runs on macOS, Windows and Linux from a single code base.
 - Pause, resume and remove torrents, with or without their downloaded files.
 - Global download and upload speed limits.
 - Drag a `.torrent` file onto the window, or paste a magnet link anywhere.
+- Opens `.torrent` files from the file manager and magnet links from the
+  browser.
 - Light and dark themes that follow the system.
 - A single native executable. No runtime, no web view, no telemetry.
 
@@ -37,11 +39,16 @@ Download the package for your system from the
 | --- | --- | --- |
 | macOS 11 or later, Apple silicon and Intel | `amnis-<version>-macos-universal.zip` | Unzip it and move Amnis to Applications. |
 | Windows 10 or later, 64-bit | `amnis-<version>-windows-x86_64.zip` | Unzip it and run `amnis.exe`. |
-| Linux, 64-bit | `amnis-<version>-linux-x86_64.tar.gz` | Unpack it and run `amnis`. |
+| Linux, 64-bit | `amnis-<version>-linux-x86_64.tar.gz` | Unpack it and run `./install.sh`, or just run `amnis`. |
 
-There is no installer and nothing else to install: Amnis is a single
-executable on every system. Each release also has a `SHA256SUMS` file to
-check a download against.
+Nothing else needs to be installed: Amnis is a single executable on every
+system. Each release also has a `SHA256SUMS` file to check a download
+against.
+
+On Linux, `install.sh` copies Amnis to `~/.local/bin` and adds it to the
+application menu, without asking for a password. `./install.sh --uninstall`
+removes it again, and `./install.sh --help` lists the other options, such as
+installing for every user of the computer.
 
 ### First launch
 
@@ -103,12 +110,6 @@ amnis ~/Downloads/example.torrent
 Only one Amnis runs at a time. If it is already running, the torrent opens in
 the window that is there, which comes to the front.
 
-On macOS, Amnis also opens `.torrent` files from Finder and magnet links from
-the browser. To have every torrent file open in Amnis, select one in Finder,
-choose File > Get Info, pick Amnis under "Open with" and click "Change All".
-Magnet links go to Amnis as long as no other application on the Mac asks for
-them too.
-
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+N` | Add a torrent from a link |
@@ -126,6 +127,34 @@ On macOS, use `Cmd` in place of `Ctrl`.
 On macOS, closing the window does not stop Amnis: transfers go on, and a click
 on its icon in the Dock brings the window back. `Cmd+W` closes the window and
 `Cmd+Q` quits. On Windows and Linux, closing the window quits Amnis.
+
+### Opening torrents from the browser and the file manager
+
+Amnis can be the application that opens a `.torrent` file when you double
+click it, and a magnet link when you click it in the browser. It always shows
+what the torrent contains and asks before it downloads anything. How the
+system gets to know Amnis differs:
+
+**macOS.** Nothing to set up once Amnis has been opened from Applications. To
+have every torrent file open in Amnis, select one in Finder, choose File > Get
+Info, pick Amnis under "Open with" and click "Change All". Magnet links go to
+Amnis as long as no other application on the Mac asks for them too.
+
+**Windows.** Turn on "Open torrent files and magnet links with Amnis" in
+Settings. Amnis then writes what it opens into the registry, for your account
+only, and turning the switch off removes it again. Windows leaves the choice
+of the default to you: if another program already opens torrents, pick Amnis
+in the settings of Windows, under Apps and then Default apps. Because Amnis is
+not installed, Windows knows it by the place of `amnis.exe`. After moving it,
+or unpacking a newer version somewhere else, start it once and Windows opens
+torrents with that one.
+
+**Linux.** Run `./install.sh` from the unpacked package. The desktop then
+offers Amnis for torrent files and magnet links, and uses it if no other
+application opens them. `./install.sh --default` makes Amnis the one that
+opens them in any case. On Wayland a window cannot bring itself to the front,
+so when Amnis is already running the desktop tells you that its window is
+ready instead.
 
 ## Where things are kept
 
@@ -158,7 +187,8 @@ The workspace has three crates:
   first over a local socket, or a named pipe on Windows, and quits.
 - `amnis` is the window, drawn with [egui](https://github.com/emilk/egui). It
   only ever draws the latest snapshot and sends commands, so the interface
-  never waits on the network or the disk.
+  never waits on the network or the disk. On Windows it is also what writes
+  into the registry that Amnis opens torrents.
 - `amnis-macos` holds the few things macOS only tells an application through
   its Objective-C interfaces, such as a click on the Dock icon or a file
   opened from Finder. It is the one crate where `unsafe` is allowed, and it is
@@ -199,8 +229,6 @@ from the page of that run.
 
 Amnis is young. These are the next things on the list:
 
-- Opening magnet links and `.torrent` files from the browser and the file
-  manager on Windows and Linux, as on macOS.
 - A notification when a download completes.
 - Running in the background on Windows and Linux too, behind an icon in the
   system tray.
