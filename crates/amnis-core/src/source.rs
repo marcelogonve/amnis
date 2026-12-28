@@ -1,6 +1,9 @@
 //! Recognising where a torrent comes from.
 
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 
 /// Something a torrent can be loaded from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +34,23 @@ impl TorrentSource {
             .split_whitespace()
             .find_map(Self::parse_link)
             .or_else(|| Self::parse_file(input))
+    }
+
+    /// Interprets an argument of the command line, which is how the system
+    /// hands over torrent files and magnet links.
+    ///
+    /// A path is read against the current folder and returned in full, so
+    /// that it means the same to another process.
+    pub fn from_argument(argument: &OsStr) -> Option<Self> {
+        let source = match argument.to_str() {
+            Some(text) => Self::parse(text)?,
+            // The name of a file need not be text.
+            None => Self::from_path(Path::new(argument))?,
+        };
+        Some(match source {
+            Self::File(path) => Self::File(std::path::absolute(&path).unwrap_or(path)),
+            link => link,
+        })
     }
 
     fn parse_link(word: &str) -> Option<Self> {
@@ -206,6 +226,47 @@ mod tests {
         assert!(TorrentSource::from_path(Path::new("/tmp/a.torrent")).is_some());
         assert!(TorrentSource::from_path(Path::new("/tmp/a.TORRENT")).is_some());
         assert!(TorrentSource::from_path(Path::new("/tmp/a.iso")).is_none());
+    }
+
+    #[test]
+    fn arguments_name_files_by_their_full_path() {
+        let folder = std::env::current_dir().expect("the current folder");
+        assert_eq!(
+            TorrentSource::from_argument(OsStr::new("debian 13.torrent")),
+            Some(TorrentSource::File(folder.join("debian 13.torrent")))
+        );
+
+        let full = folder.join("downloads").join("debian.torrent");
+        assert_eq!(
+            TorrentSource::from_argument(full.as_os_str()),
+            Some(TorrentSource::File(full))
+        );
+    }
+
+    #[test]
+    fn arguments_that_are_links_are_taken_as_they_are() {
+        let link = format!("magnet:?xt=urn:btih:{HASH}&dn=Ubuntu");
+        assert_eq!(
+            TorrentSource::from_argument(OsStr::new(&link)),
+            Some(TorrentSource::Magnet(link))
+        );
+        assert_eq!(TorrentSource::from_argument(OsStr::new("--verbose")), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn arguments_may_name_files_whose_name_is_not_text() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let name = OsStr::from_bytes(b"/tmp/caf\xe9.torrent");
+        assert_eq!(
+            TorrentSource::from_argument(name),
+            Some(TorrentSource::File(PathBuf::from(name)))
+        );
+        assert_eq!(
+            TorrentSource::from_argument(OsStr::from_bytes(b"/tmp/caf\xe9.iso")),
+            None
+        );
     }
 
     #[test]

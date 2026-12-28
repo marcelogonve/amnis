@@ -111,6 +111,19 @@ pub fn toggle_maximized(ctx: &Context) {
     }
 }
 
+/// Tells the user that Amnis is already running but did not take what this
+/// one was asked to open. Nothing else would show that anything happened.
+pub fn report_unresponsive_instance() {
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Warning)
+        .set_title("Amnis is already running")
+        .set_description(
+            "Amnis is already running, but it does not respond. Quit it and try again.",
+        )
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
+}
+
 /// The home folder of the current user.
 pub fn home_dir() -> Option<PathBuf> {
     static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
