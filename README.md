@@ -153,8 +153,8 @@ torrents with that one.
 offers Amnis for torrent files and magnet links, and uses it if no other
 application opens them. `./install.sh --default` makes Amnis the one that
 opens them in any case. On Wayland a window cannot bring itself to the front,
-so when Amnis is already running the desktop tells you that its window is
-ready instead.
+so when Amnis is already running it asks the desktop to draw attention to its
+window instead.
 
 ## Where things are kept
 
