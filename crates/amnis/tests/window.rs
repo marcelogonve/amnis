@@ -9,20 +9,30 @@ use std::time::Duration;
 
 use amnis::Lifecycle;
 use eframe::egui::{
-    self, Key, Modifiers, ViewportCommand, ViewportEvent, ViewportId, ViewportInfo, vec2,
+    self, Key, Modifiers, UserAttentionType, ViewportCommand, ViewportEvent, ViewportId,
+    ViewportInfo, vec2,
 };
 use egui_kittest::Harness;
 
 /// A window that starts at 960 by 640 points and draws nothing.
 fn window(stays_open: bool, repaints_after_resize: bool) -> Harness<'static, Lifecycle> {
+    window_with(Lifecycle::new(stays_open, repaints_after_resize))
+}
+
+fn window_with(lifecycle: Lifecycle) -> Harness<'static, Lifecycle> {
     Harness::builder()
         .with_size(vec2(960.0, 640.0))
         // A quarter of a second goes by between two frames.
         .with_step_dt(0.25)
         .build_ui_state(
             |ui, lifecycle: &mut Lifecycle| lifecycle.frame(ui.ctx()),
-            Lifecycle::new(stays_open, repaints_after_resize),
+            lifecycle,
         )
+}
+
+/// A window on a system where it may not be allowed to come to the front.
+fn window_that_asks_for_attention() -> Harness<'static, Lifecycle> {
+    window_with(Lifecycle::new(false, false).asking_for_attention())
 }
 
 /// A window on a system where closing it leaves the application running.
@@ -265,6 +275,36 @@ fn a_covered_window_comes_to_the_front_when_it_is_asked_for() {
     window.run_steps(2);
     cover(&mut window);
     window.run_steps(2);
+
+    ask_for(&mut window);
+    assert_eq!(
+        frame(&mut window),
+        [ViewportCommand::Visible(true), ViewportCommand::Focus],
+    );
+}
+
+#[test]
+fn a_window_that_may_not_come_to_the_front_asks_for_attention() {
+    let mut window = window_that_asks_for_attention();
+    state(&mut window).focused = Some(false);
+    window.step();
+
+    ask_for(&mut window);
+    assert_eq!(
+        frame(&mut window),
+        [
+            ViewportCommand::Visible(true),
+            ViewportCommand::Focus,
+            ViewportCommand::RequestUserAttention(UserAttentionType::Informational)
+        ],
+    );
+}
+
+#[test]
+fn a_window_that_has_the_focus_does_not_ask_for_attention() {
+    let mut window = window_that_asks_for_attention();
+    state(&mut window).focused = Some(true);
+    window.step();
 
     ask_for(&mut window);
     assert_eq!(

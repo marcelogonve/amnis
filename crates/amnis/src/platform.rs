@@ -42,6 +42,15 @@ pub const STAYS_OPEN_WITHOUT_WINDOW: bool = cfg!(target_os = "macos");
 /// its old contents stretched to the new size until then.
 pub const REPAINTS_AFTER_RESIZE: bool = cfg!(target_os = "macos");
 
+/// Whether a window that cannot come to the front asks for attention.
+///
+/// macOS and Windows bring a window to the front when it asks. On Wayland a
+/// window cannot do that by itself, and on X11 the window manager may refuse.
+/// The window then asks for attention, and the desktop decides how to show
+/// it: a notice that the window is ready, or its entry in the task bar
+/// lighting up.
+pub const ASKS_FOR_ATTENTION: bool = cfg!(not(any(target_os = "macos", target_os = "windows")));
+
 /// How the action that shows a download in the file manager is called.
 pub const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
     "Show in Finder"
