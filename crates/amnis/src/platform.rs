@@ -7,6 +7,7 @@ use std::{
     sync::OnceLock,
 };
 
+use amnis_core::TorrentSource;
 use anyhow::Context as _;
 use eframe::egui::{Context, ViewportBuilder};
 
@@ -72,6 +73,45 @@ pub fn viewport() -> ViewportBuilder {
     } else {
         viewport
     }
+}
+
+/// Has `deliver` called with the torrents the system asks Amnis to open
+/// other than through its command line. Call it on the main thread before the
+/// window exists.
+///
+/// On macOS a file opened from Finder, or a link clicked in a browser, does
+/// not start the application with an argument: it reaches the application
+/// that is running, or that was just started for it, as an event. `deliver`
+/// is then called on the main thread, possibly before there is a window.
+/// Windows and Linux start the program again with an argument instead, so
+/// there this does nothing.
+pub fn deliver_opened_torrents(deliver: impl Fn(Vec<TorrentSource>) + 'static) {
+    #[cfg(target_os = "macos")]
+    amnis_macos::deliver_opened_items(move |opened| {
+        let sources = torrents_among(opened);
+        if !sources.is_empty() {
+            deliver(sources);
+        }
+    });
+    #[cfg(not(target_os = "macos"))]
+    drop(deliver);
+}
+
+/// Picks out what names a torrent. Anything can be dropped on the icon of
+/// an application, and any link can be sent to it.
+#[cfg(target_os = "macos")]
+fn torrents_among(opened: Vec<amnis_macos::Opened>) -> Vec<TorrentSource> {
+    opened
+        .into_iter()
+        .filter_map(|item| match item {
+            amnis_macos::Opened::File(path) => TorrentSource::from_path(&path),
+            amnis_macos::Opened::Link(link) => match TorrentSource::parse(&link)? {
+                source @ TorrentSource::Magnet(_) => Some(source),
+                // Addresses and files are not what a link to Amnis is for.
+                _ => None,
+            },
+        })
+        .collect()
 }
 
 /// Gets the application ready to run without its window. Call it once the
@@ -192,4 +232,39 @@ pub fn pick_folder(start: &Path) -> Option<PathBuf> {
         .set_title("Choose a folder")
         .set_directory(start)
         .pick_folder()
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use amnis_macos::Opened;
+
+    use super::*;
+
+    const MAGNET: &str = "magnet:?xt=urn:btih:cab507494d02ebb1178b38f2e9d7be299c86b862";
+
+    #[test]
+    fn torrent_files_and_magnet_links_are_taken_from_what_the_system_opens() {
+        let opened = vec![
+            Opened::File(PathBuf::from("/Users/me/Downloads/debian 13.torrent")),
+            Opened::Link(MAGNET.to_owned()),
+        ];
+        assert_eq!(
+            torrents_among(opened),
+            [
+                TorrentSource::File(PathBuf::from("/Users/me/Downloads/debian 13.torrent")),
+                TorrentSource::Magnet(MAGNET.to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn whatever_else_the_system_opens_is_left_out() {
+        let opened = vec![
+            Opened::File(PathBuf::from("/Users/me/Documents/notes.txt")),
+            Opened::Link("https://example.org/debian.torrent".to_owned()),
+            Opened::Link("/Users/me/Downloads/debian.torrent".to_owned()),
+            Opened::Link("mailto:someone@example.org".to_owned()),
+        ];
+        assert_eq!(torrents_among(opened), []);
+    }
 }
