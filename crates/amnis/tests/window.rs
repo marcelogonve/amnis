@@ -1,4 +1,5 @@
-//! Checks what the window is asked to do when it is closed or resized.
+//! Checks what the window is asked to do when it is closed, resized or
+//! asked for.
 //!
 //! The window itself belongs to the system and is not part of these tests.
 //! They look at the commands that are sent to it, and at whether the
@@ -69,6 +70,13 @@ fn press_close_shortcut(window: &mut Harness<'_, Lifecycle>) {
         repeat: false,
         modifiers: Modifiers::COMMAND,
     });
+}
+
+/// Asks for the window, as a torrent opened from another program does. What
+/// that asks of the window goes out with the next frame.
+fn ask_for(window: &mut Harness<'_, Lifecycle>) {
+    let ctx = window.ctx.clone();
+    window.state_mut().show(&ctx);
 }
 
 /// From here on the window is covered: the application still runs, but no
@@ -217,5 +225,80 @@ fn a_covered_window_is_not_kept_awake_by_a_resize() {
     window.step();
     for _ in 0..4 {
         assert!(!frame_asks_for_another(&mut window));
+    }
+}
+
+#[test]
+fn a_window_that_was_closed_comes_back_when_it_is_asked_for() {
+    let mut window = window_that_stays_open();
+    press_close_button(&mut window);
+    window.step();
+
+    ask_for(&mut window);
+    assert_eq!(
+        frame(&mut window),
+        [ViewportCommand::Visible(true), ViewportCommand::Focus],
+    );
+    assert_eq!(frame(&mut window), []);
+}
+
+#[test]
+fn a_minimized_window_is_restored_when_it_is_asked_for() {
+    let mut window = window_that_quits();
+    state(&mut window).minimized = Some(true);
+    window.step();
+
+    ask_for(&mut window);
+    assert_eq!(
+        frame(&mut window),
+        [
+            ViewportCommand::Visible(true),
+            ViewportCommand::Minimized(false),
+            ViewportCommand::Focus
+        ],
+    );
+}
+
+#[test]
+fn a_covered_window_comes_to_the_front_when_it_is_asked_for() {
+    let mut window = window_that_quits();
+    window.run_steps(2);
+    cover(&mut window);
+    window.run_steps(2);
+
+    ask_for(&mut window);
+    assert_eq!(
+        frame(&mut window),
+        [ViewportCommand::Visible(true), ViewportCommand::Focus],
+    );
+}
+
+#[test]
+fn a_window_asked_for_while_it_leaves_full_screen_is_not_hidden_after_all() {
+    let mut window = window_that_stays_open();
+    state(&mut window).fullscreen = Some(true);
+    window.set_size(vec2(1920.0, 1080.0));
+    window.run_steps(8);
+
+    press_close_button(&mut window);
+    assert_eq!(
+        frame(&mut window),
+        [
+            ViewportCommand::CancelClose,
+            ViewportCommand::Fullscreen(false)
+        ],
+    );
+
+    ask_for(&mut window);
+    assert_eq!(
+        frame(&mut window),
+        [ViewportCommand::Visible(true), ViewportCommand::Focus],
+    );
+
+    // The window is back to its size, and nothing hides it any more.
+    state(&mut window).fullscreen = Some(false);
+    window.set_size(vec2(960.0, 640.0));
+    for _ in 0..8 {
+        assert_eq!(frame(&mut window), []);
     }
 }

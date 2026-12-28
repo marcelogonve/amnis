@@ -1,5 +1,5 @@
 //! How the native window behaves around the interface: what closing it does,
-//! and how it settles after a change of size.
+//! how it settles after a change of size, and how it comes back.
 
 use eframe::egui::{Context, Key, Modifiers, Vec2, ViewportCommand};
 
@@ -10,7 +10,8 @@ use crate::platform;
 /// screen.
 const SETTLE_SECONDS: f64 = 1.0;
 
-/// Decides what happens to the window when it is closed or resized.
+/// Decides what happens to the window when it is closed, resized or asked
+/// for.
 ///
 /// Call [`Lifecycle::frame`] every time the application runs, whether or not
 /// it draws: a window can be closed while it is covered by another one.
@@ -49,6 +50,19 @@ impl Lifecycle {
             settling_until: 0.0,
             hide_when_windowed: false,
         }
+    }
+
+    /// Brings the window back in front of the user, wherever it was put
+    /// away: hidden, minimized or behind other windows.
+    pub fn show(&mut self, ctx: &Context) {
+        // A window that was about to be hidden stays.
+        self.hide_when_windowed = false;
+        let minimized = ctx.input(|input| input.viewport().minimized.unwrap_or(false));
+        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+        if minimized {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        }
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
     }
 
     pub fn frame(&mut self, ctx: &Context) {

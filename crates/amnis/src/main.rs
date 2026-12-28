@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use amnis::{App, Lifecycle, platform, theme};
-use amnis_core::{Engine, EngineConfig, Paths, Settings, TorrentSource};
+use amnis_core::{Claim, Engine, EngineConfig, Instance, Paths, Settings, TorrentSource, instance};
 use anyhow::Context as _;
 use eframe::egui;
 use tracing_subscriber::EnvFilter;
@@ -24,13 +24,23 @@ fn main() -> anyhow::Result<()> {
 
     let paths = Paths::resolve()?;
     paths.ensure()?;
-    let settings = Settings::load(&paths.settings_file());
     // Anything passed on the command line is offered for download, which is
     // how the system hands over torrent files and magnet links.
-    let sources: Vec<TorrentSource> = std::env::args()
+    let sources: Vec<TorrentSource> = std::env::args_os()
         .skip(1)
-        .filter_map(|argument| TorrentSource::parse(&argument))
+        .filter_map(|argument| TorrentSource::from_argument(&argument))
         .collect();
+    // The system starts Amnis again for every torrent that is opened. Only
+    // the first one stays, and the others hand it what they were given.
+    let instance = match instance::claim(&paths.data_dir, &sources) {
+        Claim::First(instance) => instance,
+        Claim::Forwarded => return Ok(()),
+        Claim::Unresponsive => {
+            platform::report_unresponsive_instance();
+            anyhow::bail!("Amnis is already running, but it does not respond");
+        }
+    };
+    let settings = Settings::load(&paths.settings_file());
 
     let options = eframe::NativeOptions {
         viewport: platform::viewport(),
@@ -43,6 +53,10 @@ fn main() -> anyhow::Result<()> {
             theme::install(&creation.egui_ctx);
             platform::prepare_to_run_without_window();
             let ctx = creation.egui_ctx.clone();
+            instance.on_request({
+                let ctx = ctx.clone();
+                move || ctx.request_repaint()
+            });
             let engine = Arc::new(Engine::start(
                 EngineConfig::from_settings(&settings, &paths),
                 move || ctx.request_repaint(),
@@ -54,6 +68,7 @@ fn main() -> anyhow::Result<()> {
             Ok(Box::new(Window {
                 app,
                 engine,
+                instance,
                 lifecycle: Lifecycle::for_platform(),
             }))
         }),
@@ -66,6 +81,7 @@ fn main() -> anyhow::Result<()> {
 struct Window {
     app: App,
     engine: Arc<Engine>,
+    instance: Instance,
     lifecycle: Lifecycle,
 }
 
@@ -73,6 +89,15 @@ impl eframe::App for Window {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // This runs before every frame, and on its own while the window is
         // hidden or covered, when `ui` is not called.
+        while let Some(sources) = self.instance.next_request() {
+            // An Amnis that was started while this one runs passed on what
+            // it was asked to open, which may be nothing but the window.
+            tracing::info!(torrents = sources.len(), "asked for by another instance");
+            for source in sources {
+                self.app.open_source(source);
+            }
+            self.lifecycle.show(ctx);
+        }
         self.lifecycle.frame(ctx);
     }
 
@@ -81,6 +106,9 @@ impl eframe::App for Window {
     }
 
     fn on_exit(&mut self) {
+        // A torrent handed over from here on would be lost. An Amnis that is
+        // started now waits for this one to be gone and opens it itself.
+        self.instance.stop_listening();
         // Stopping the session writes the resume data, and takes about a
         // second. The window goes first so that quitting feels immediate.
         platform::hide_window_now();

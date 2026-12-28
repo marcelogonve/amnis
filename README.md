@@ -100,6 +100,9 @@ amnis "magnet:?xt=urn:btih:..."
 amnis ~/Downloads/example.torrent
 ```
 
+Only one Amnis runs at a time. If it is already running, the torrent opens in
+the window that is there, which comes to the front.
+
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+N` | Add a torrent from a link |
@@ -144,7 +147,9 @@ The workspace has three crates:
   paths, formatting and the engine. The engine runs a
   [librqbit](https://github.com/ikatson/rqbit) session on its own thread and
   talks to the outside through commands, events and a snapshot of the current
-  state that it publishes about once a second.
+  state that it publishes about once a second. The crate also keeps Amnis to
+  one running instance: a second one hands what it was asked to open to the
+  first over a local socket, or a named pipe on Windows, and quits.
 - `amnis` is the window, drawn with [egui](https://github.com/emilk/egui). It
   only ever draws the latest snapshot and sends commands, so the interface
   never waits on the network or the disk.
