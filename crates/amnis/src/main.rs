@@ -26,10 +26,7 @@ fn main() -> anyhow::Result<()> {
     paths.ensure()?;
     // Anything passed on the command line is offered for download, which is
     // how the system hands over torrent files and magnet links.
-    let sources: Vec<TorrentSource> = std::env::args_os()
-        .skip(1)
-        .filter_map(|argument| TorrentSource::from_argument(&argument))
-        .collect();
+    let sources = TorrentSource::from_arguments(std::env::args_os().skip(1));
     // The system starts Amnis again for every torrent that is opened. Only
     // the first one stays, and the others hand it what they were given.
     let instance = match instance::claim(&paths.data_dir, &sources) {

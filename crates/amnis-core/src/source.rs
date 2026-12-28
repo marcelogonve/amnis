@@ -1,9 +1,19 @@
 //! Recognising where a torrent comes from.
 
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
 };
+
+/// The argument that marks what follows it on the command line as links
+/// handed over by the system.
+///
+/// Windows starts a program for a link with a command line into which the
+/// link is written as it is, and a link is made by whoever wrote the page it
+/// is on. One with a quote in it could end its argument and begin another.
+/// So after this mark only magnet links are taken: whatever a link turns out
+/// to hold, it cannot make Amnis read a file or fetch an address.
+pub const LINKS_FOLLOW: &str = "--link";
 
 /// Something a torrent can be loaded from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +45,27 @@ impl TorrentSource {
             .split_whitespace()
             .find_map(Self::parse_link)
             .or_else(|| Self::parse_file(input))
+    }
+
+    /// Interprets the arguments of the command line, which is how the system
+    /// hands over torrent files and magnet links. Arguments that name no
+    /// torrent are left out, and so is everything but magnet links once
+    /// [`LINKS_FOLLOW`] has been seen.
+    pub fn from_arguments(arguments: impl IntoIterator<Item = OsString>) -> Vec<Self> {
+        let mut links_only = false;
+        let mut sources = Vec::new();
+        for argument in arguments {
+            if argument == LINKS_FOLLOW {
+                links_only = true;
+                continue;
+            }
+            match Self::from_argument(&argument) {
+                Some(link @ Self::Magnet(_)) => sources.push(link),
+                Some(other) if !links_only => sources.push(other),
+                _ => {}
+            }
+        }
+        sources
     }
 
     /// Interprets an argument of the command line, which is how the system
@@ -305,6 +336,65 @@ mod tests {
             Some(TorrentSource::Magnet(link))
         );
         assert_eq!(TorrentSource::from_argument(OsStr::new("--verbose")), None);
+    }
+
+    #[test]
+    fn arguments_are_read_one_by_one_and_what_names_no_torrent_is_left_out() {
+        let link = format!("magnet:?xt=urn:btih:{HASH}");
+        let file = std::env::current_dir()
+            .expect("the current folder")
+            .join("debian.torrent");
+        let arguments = [
+            OsString::from(&link),
+            OsString::from("--verbose"),
+            file.clone().into_os_string(),
+            OsString::from("https://example.org/a.torrent"),
+        ];
+        assert_eq!(
+            TorrentSource::from_arguments(arguments),
+            [
+                TorrentSource::Magnet(link),
+                TorrentSource::File(file),
+                TorrentSource::Url("https://example.org/a.torrent".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn after_the_mark_for_links_only_magnet_links_are_taken() {
+        let link = format!("magnet:?xt=urn:btih:{HASH}");
+        let file = std::env::current_dir()
+            .expect("the current folder")
+            .join("debian.torrent");
+        // What a link with a quote in it could turn into on Windows: its
+        // own argument, cut short, and others after it.
+        let arguments = [
+            OsString::from(LINKS_FOLLOW),
+            OsString::from(&link),
+            file.into_os_string(),
+            OsString::from(r"\\elsewhere\share\a.torrent"),
+            OsString::from("file:///tmp/a.torrent"),
+            OsString::from("https://example.org/a.torrent"),
+            OsString::from(format!("https://example.org/a.torrent {link}")),
+            OsString::from(HASH),
+        ];
+        assert_eq!(
+            TorrentSource::from_arguments(arguments),
+            [
+                TorrentSource::Magnet(link),
+                TorrentSource::Magnet(format!("magnet:?xt=urn:btih:{HASH}")),
+            ]
+        );
+
+        // The mark holds for everything after it, wherever it stands.
+        let arguments = [
+            OsString::from("first.torrent"),
+            OsString::from(LINKS_FOLLOW),
+            OsString::from("second.torrent"),
+        ];
+        let taken = TorrentSource::from_arguments(arguments);
+        assert_eq!(taken.len(), 1);
+        assert!(matches!(&taken[0], TorrentSource::File(path) if path.ends_with("first.torrent")));
     }
 
     #[cfg(unix)]

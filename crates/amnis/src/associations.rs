@@ -8,6 +8,8 @@
 
 use std::path::Path;
 
+use amnis_core::source::LINKS_FOLLOW;
+
 /// A way to have the system open torrent files and magnet links with Amnis,
 /// on the systems where Amnis has to arrange that itself.
 pub trait Associations {
@@ -71,6 +73,24 @@ fn open_command(name: &str) -> String {
     format!(r"Classes\{name}\shell\open\command")
 }
 
+/// The commands that open a torrent file and a magnet link with the Amnis
+/// at `executable`. Windows puts the file or the link where `%1` is.
+///
+/// A link is written by someone else, so its command says that a link
+/// follows, and Amnis then takes nothing but a magnet link from it.
+fn commands(executable: &str) -> (String, String) {
+    (
+        format!("\"{executable}\" \"%1\""),
+        format!("\"{executable}\" {LINKS_FOLLOW} \"%1\""),
+    )
+}
+
+/// The executable named by a command that opens a file, if the command is
+/// one that Amnis wrote.
+fn executable_of(opens_file: &str) -> Option<&str> {
+    opens_file.strip_prefix('"')?.strip_suffix("\" \"%1\"")
+}
+
 /// Amnis as the registry of Windows knows it.
 ///
 /// Three things are written, all for the current user only. The two kinds of
@@ -81,8 +101,10 @@ fn open_command(name: &str) -> String {
 /// Windows, where the user chooses.
 pub struct RegisteredHandler<R> {
     registry: R,
-    /// The command that opens a file or a link with this executable.
-    command: String,
+    /// The command that opens a torrent file with this executable.
+    opens_file: String,
+    /// The command that opens a magnet link with it.
+    opens_link: String,
 }
 
 impl<R: Registry> RegisteredHandler<R> {
@@ -90,20 +112,29 @@ impl<R: Registry> RegisteredHandler<R> {
     /// written into a command.
     pub fn new(registry: R, executable: &Path) -> Option<Self> {
         let executable = executable.to_str()?;
-        // The command puts the path in quotes. Windows allows no quote in
+        // The commands put the path in quotes. Windows allows no quote in
         // the name of a file.
-        (!executable.contains('"')).then(|| Self {
-            registry,
-            command: format!("\"{executable}\" \"%1\""),
+        (!executable.contains('"')).then(|| {
+            let (opens_file, opens_link) = commands(executable);
+            Self {
+                registry,
+                opens_file,
+                opens_link,
+            }
         })
     }
 
-    /// Whether `key` holds the command that starts this executable. The
-    /// names of files on Windows do not tell capitals apart.
-    fn starts_this(&self, key: &str) -> bool {
+    /// Whether `key` holds `command`. The names of files on Windows do not
+    /// tell capitals apart.
+    fn holds(&self, key: &str, command: &str) -> bool {
         self.registry
             .get(key, "")
-            .is_some_and(|command| command.eq_ignore_ascii_case(&self.command))
+            .is_some_and(|held| held.eq_ignore_ascii_case(command))
+    }
+
+    /// Whether magnet links are opened by this executable.
+    fn magnet_links_are_ours(&self) -> bool {
+        self.holds(&open_command("magnet"), &self.opens_link)
     }
 
     /// Whether torrent files are of the kind that Amnis opens.
@@ -123,23 +154,24 @@ impl<R: Registry> RegisteredHandler<R> {
     /// the one that opens torrents. What another program has taken over is
     /// not touched.
     pub fn follow_executable(&mut self) -> anyhow::Result<bool> {
-        let Some(old) = self.registry.get(&open_command(TORRENT_CLASS), "") else {
+        let Some(registered) = self.registry.get(&open_command(TORRENT_CLASS), "") else {
             return Ok(false);
         };
-        if old.eq_ignore_ascii_case(&self.command) {
+        if registered.eq_ignore_ascii_case(&self.opens_file) {
             return Ok(false);
         }
-        for key in [
-            open_command(TORRENT_CLASS),
-            open_command(MAGNET_CLASS),
-            open_command("magnet"),
+        // Only a command that Amnis wrote tells where Amnis was.
+        let Some(old_place) = executable_of(&registered) else {
+            return Ok(false);
+        };
+        let (old_file, old_link) = commands(old_place);
+        for (key, old, new) in [
+            (open_command(TORRENT_CLASS), &old_file, &self.opens_file),
+            (open_command(MAGNET_CLASS), &old_link, &self.opens_link),
+            (open_command("magnet"), &old_link, &self.opens_link),
         ] {
-            let names_old_place = self
-                .registry
-                .get(&key, "")
-                .is_some_and(|command| command.eq_ignore_ascii_case(&old));
-            if names_old_place {
-                self.registry.set(&key, "", &self.command)?;
+            if self.holds(&key, old) {
+                self.registry.set(&key, "", new)?;
             }
         }
         Ok(true)
@@ -147,14 +179,14 @@ impl<R: Registry> RegisteredHandler<R> {
 
     fn register(&mut self) -> anyhow::Result<()> {
         let registry = &mut self.registry;
-        let command = self.command.as_str();
+        let (opens_file, opens_link) = (self.opens_file.as_str(), self.opens_link.as_str());
 
         // The two kinds of thing Amnis opens.
         registry.set(&class(TORRENT_CLASS), "", "Torrent file")?;
-        registry.set(&open_command(TORRENT_CLASS), "", command)?;
+        registry.set(&open_command(TORRENT_CLASS), "", opens_file)?;
         registry.set(&class(MAGNET_CLASS), "", MAGNET_DESCRIPTION)?;
         registry.set(&class(MAGNET_CLASS), URL_PROTOCOL, "")?;
-        registry.set(&open_command(MAGNET_CLASS), "", command)?;
+        registry.set(&open_command(MAGNET_CLASS), "", opens_link)?;
 
         // Torrent files are of the first kind. A program that opened them
         // until now stays among the ones Windows offers for them.
@@ -173,7 +205,7 @@ impl<R: Registry> RegisteredHandler<R> {
         registry.remove_key(MAGNET_LINKS)?;
         registry.set(MAGNET_LINKS, "", MAGNET_DESCRIPTION)?;
         registry.set(MAGNET_LINKS, URL_PROTOCOL, "")?;
-        registry.set(&open_command("magnet"), "", command)?;
+        registry.set(&open_command("magnet"), "", opens_link)?;
 
         // What lists Amnis in the settings of Windows, under Default apps.
         registry.set(CAPABILITIES, "ApplicationName", "Amnis")?;
@@ -202,7 +234,7 @@ impl<R: Registry> RegisteredHandler<R> {
     fn unregister(&mut self) -> anyhow::Result<()> {
         // What another program has taken over since is left to it.
         let torrent_files_are_ours = self.torrent_files_are_ours();
-        let magnet_links_are_ours = self.starts_this(&open_command("magnet"));
+        let magnet_links_are_ours = self.magnet_links_are_ours();
         let registry = &mut self.registry;
 
         if torrent_files_are_ours {
@@ -221,9 +253,9 @@ impl<R: Registry> RegisteredHandler<R> {
 
 impl<R: Registry> Associations for RegisteredHandler<R> {
     fn enabled(&self) -> bool {
-        self.starts_this(&open_command(TORRENT_CLASS))
+        self.holds(&open_command(TORRENT_CLASS), &self.opens_file)
             && self.torrent_files_are_ours()
-            && self.starts_this(&open_command("magnet"))
+            && self.magnet_links_are_ours()
     }
 
     fn set_enabled(&mut self, enabled: bool) -> anyhow::Result<()> {
@@ -358,6 +390,7 @@ mod tests {
 
     const HERE: &str = r"C:\Apps\Amnis\amnis.exe";
     const HERE_COMMAND: &str = r#""C:\Apps\Amnis\amnis.exe" "%1""#;
+    const HERE_LINK_COMMAND: &str = r#""C:\Apps\Amnis\amnis.exe" --link "%1""#;
     const OTHER_COMMAND: &str = r#""C:\Program Files\Other\other.exe" "%1""#;
 
     fn amnis_at<R: Registry>(registry: R, executable: &str) -> RegisteredHandler<R> {
@@ -382,10 +415,11 @@ mod tests {
             get(r"Classes\Amnis.Torrent\shell\open\command", "").as_deref(),
             Some(HERE_COMMAND)
         );
-        // So is a magnet link, and its key says that it describes links.
+        // So is a magnet link, by a command that says a link follows, and
+        // its key says that it describes links.
         assert_eq!(
             get(r"Classes\magnet\shell\open\command", "").as_deref(),
-            Some(HERE_COMMAND)
+            Some(HERE_LINK_COMMAND)
         );
         assert_eq!(get(r"Classes\magnet", "URL Protocol").as_deref(), Some(""));
         // The settings of Windows find Amnis and what it opens.
@@ -403,7 +437,7 @@ mod tests {
         );
         assert_eq!(
             get(r"Classes\Amnis.Magnet\shell\open\command", "").as_deref(),
-            Some(HERE_COMMAND)
+            Some(HERE_LINK_COMMAND)
         );
 
         // Registering again changes nothing.
@@ -475,7 +509,7 @@ mod tests {
             registry
                 .get(r"Classes\magnet\shell\open\command", "")
                 .as_deref(),
-            Some(HERE_COMMAND)
+            Some(HERE_LINK_COMMAND)
         );
         assert_eq!(registry.get(r"Classes\magnet\shell\open\ddeexec", ""), None);
         assert_eq!(registry.get(r"Classes\magnet\DefaultIcon", ""), None);
@@ -540,18 +574,41 @@ mod tests {
         let mut moved = amnis_at(old.registry, r"D:\New\amnis.exe");
         assert!(moved.follow_executable().expect("following"));
         assert!(moved.enabled());
-        let new_command = r#""D:\New\amnis.exe" "%1""#;
-        for key in [
-            r"Classes\Amnis.Torrent\shell\open\command",
-            r"Classes\Amnis.Magnet\shell\open\command",
-            r"Classes\magnet\shell\open\command",
+        let opens_file = r#""D:\New\amnis.exe" "%1""#;
+        let opens_link = r#""D:\New\amnis.exe" --link "%1""#;
+        for (key, command) in [
+            (r"Classes\Amnis.Torrent\shell\open\command", opens_file),
+            (r"Classes\Amnis.Magnet\shell\open\command", opens_link),
+            (r"Classes\magnet\shell\open\command", opens_link),
         ] {
             assert_eq!(
                 moved.registry.get(key, "").as_deref(),
-                Some(new_command),
+                Some(command),
                 "{key}"
             );
         }
+    }
+
+    #[test]
+    fn a_command_that_amnis_did_not_write_is_not_followed() {
+        let mut registry = Memory::default();
+        registry
+            .set(
+                r"Classes\Amnis.Torrent\shell\open\command",
+                "",
+                r"C:\Other\other.exe --open %1",
+            )
+            .expect("set");
+        let mut amnis = amnis_at(registry, HERE);
+
+        assert!(!amnis.follow_executable().expect("following"));
+        assert_eq!(
+            amnis
+                .registry
+                .get(r"Classes\Amnis.Torrent\shell\open\command", "")
+                .as_deref(),
+            Some(r"C:\Other\other.exe --open %1")
+        );
     }
 
     #[test]
