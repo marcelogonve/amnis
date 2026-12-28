@@ -486,6 +486,45 @@ fn what_the_engine_reports_reaches_the_user() {
 }
 
 #[test]
+fn the_settings_are_in_their_place_as_soon_as_they_open() {
+    // From the smallest window, in which the settings scroll, to ones in
+    // which they fit with room to spare.
+    for height in (400..=800).step_by(10).map(|height| height as f32) {
+        for with_switch in [false, true] {
+            let mut app = App::new(
+                FakeBackend::showing(sample_snapshot()),
+                settings(ThemeChoice::Light),
+                None,
+            );
+            if with_switch {
+                app = app.with_associations(FakeAssociations::new(false).1);
+            }
+            let mut window = harness_for(app, egui::vec2(960.0, height));
+            window.run();
+            window.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+            window.run();
+
+            // Nothing asks for another frame here. Drawn again all the
+            // same, as it is when the pointer moves, nothing may move.
+            let place = |window: &Harness<'_, Window>| {
+                (
+                    window.get_by_label("Close settings").rect(),
+                    window.get_by_label("Done").rect(),
+                )
+            };
+            let opened = place(&window);
+            window.run_steps(3);
+            assert_eq!(
+                place(&window),
+                opened,
+                "in a window {height} points high, switch: {with_switch}"
+            );
+            assert!(opened.1.bottom() <= height, "the footer is cut off");
+        }
+    }
+}
+
+#[test]
 fn every_dialog_fits_the_smallest_window() {
     let backend = FakeBackend::showing(sample_snapshot());
     // With every setting there is, which is one more on some systems.

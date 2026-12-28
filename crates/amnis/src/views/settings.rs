@@ -98,12 +98,19 @@ impl SettingsDialog {
 
         ui.add_space(4.0);
         // The body scrolls when the window is too short to show all of it.
-        let room = ui.ctx().content_rect().height() - 150.0;
+        let room = (ui.ctx().content_rect().height() - 150.0).max(120.0);
         let body = ScrollArea::vertical()
-            .max_height(room.max(120.0))
+            .max_height(room)
+            // A dialog offers its contents no more height than it had in the
+            // frame before, so a body that may shrink below what it needs
+            // grows back a little with every frame.
+            .min_scrolled_height(room)
             .auto_shrink([false, true])
             .show(ui, |ui| self.body(ui, &mut outcome));
-        self.scrolls = body.content_size.y > body.inner_rect.height() + 0.5;
+        // Measured against the room there is, not against the height the
+        // body was given: making way for the scroll bar must not be what
+        // makes the body too long to fit.
+        self.scrolls = body.content_size.y > room + 0.5;
 
         ui.add_space(10.0);
         ui.horizontal(|ui| {
