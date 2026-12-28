@@ -80,6 +80,9 @@ fn main() -> anyhow::Result<()> {
                 move || ctx.request_repaint(),
             ));
             let mut app = App::new(engine.clone(), settings, Some(paths.settings_file()));
+            if let Some(associations) = platform::associations() {
+                app = app.with_associations(associations);
+            }
             for source in sources {
                 app.open_source(source);
             }

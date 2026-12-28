@@ -4,11 +4,14 @@
 #![allow(dead_code)]
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
-use amnis::{App, theme};
+use amnis::{App, associations::Associations, theme};
 use amnis_core::{
     Backend, Command, EngineState, Event, FileEntry, PeerCounts, Settings, Snapshot, ThemeChoice,
     TorrentId, TorrentInfo, TorrentSnapshot, TorrentStatus,
@@ -57,6 +60,43 @@ impl Backend for FakeBackend {
 
     fn poll_events(&self) -> Vec<Event> {
         std::mem::take(&mut *self.events.lock().expect("events lock"))
+    }
+}
+
+/// A system that is told to open torrents with Amnis, or that cannot be
+/// told.
+pub struct FakeAssociations {
+    /// What the system has been told, also seen by the test.
+    pub enabled: Arc<AtomicBool>,
+    /// Whether telling it fails.
+    pub refuses: bool,
+}
+
+impl FakeAssociations {
+    /// The switch a test can look at, and the system it belongs to.
+    pub fn new(refuses: bool) -> (Arc<AtomicBool>, Box<Self>) {
+        let enabled = Arc::new(AtomicBool::new(false));
+        let associations = Self {
+            enabled: enabled.clone(),
+            refuses,
+        };
+        (enabled, Box::new(associations))
+    }
+}
+
+impl Associations for FakeAssociations {
+    fn enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    fn set_enabled(&mut self, enabled: bool) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.refuses, "access is denied");
+        self.enabled.store(enabled, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn note(&self) -> &'static str {
+        "If Windows keeps using another app, choose Amnis under Default apps."
     }
 }
 

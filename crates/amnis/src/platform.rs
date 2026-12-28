@@ -11,6 +11,8 @@ use amnis_core::TorrentSource;
 use anyhow::Context as _;
 use eframe::egui::{Context, ViewportBuilder};
 
+use crate::associations::Associations;
+
 /// Whether the toolbar is drawn inside the window's title bar.
 pub const INTEGRATED_TITLE_BAR: bool = cfg!(target_os = "macos");
 
@@ -121,6 +123,32 @@ fn torrents_among(opened: Vec<amnis_macos::Opened>) -> Vec<TorrentSource> {
             },
         })
         .collect()
+}
+
+/// The way to have the system open torrent files and magnet links with
+/// Amnis, where Amnis arranges that itself and offers it in its settings.
+///
+/// That is Windows, where the registry is written to. macOS reads what Amnis
+/// opens from its bundle, and a Linux desktop from the menu entry that the
+/// package installs, so there is nothing to offer on either.
+pub fn associations() -> Option<Box<dyn Associations>> {
+    #[cfg(windows)]
+    {
+        use crate::associations::{RegisteredHandler, UserRegistry};
+
+        let executable = std::env::current_exe().ok()?;
+        let mut handler = RegisteredHandler::new(UserRegistry::software(), &executable)?;
+        // Amnis is unpacked, not installed, so it may have been started from
+        // another place than the one that was registered.
+        match handler.follow_executable() {
+            Ok(true) => tracing::info!("Windows now opens torrents with this Amnis"),
+            Ok(false) => {}
+            Err(error) => tracing::warn!("the registry could not be updated: {error:#}"),
+        }
+        Some(Box::new(handler))
+    }
+    #[cfg(not(windows))]
+    None
 }
 
 /// Gets the application ready to run without its window. Call it once the
