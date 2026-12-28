@@ -24,9 +24,11 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSAppleEventManager",
     "NSArray",
     "NSEnumerator",
+    "NSNotification",
     "NSProcessInfo",
     "NSString",
     "NSThread",
+    "NSURL",
 ] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "std",

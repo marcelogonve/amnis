@@ -1,7 +1,8 @@
 //! The parts of Amnis that have to talk to macOS directly.
 //!
 //! macOS tells an application some things only through its Objective-C
-//! interfaces: that its Dock icon was clicked, for one. Reaching them takes
+//! interfaces: that its Dock icon was clicked, for one, or that a file was
+//! opened with it. Reaching them takes
 //! `unsafe`, which the rest of the workspace forbids. This crate is the one
 //! place where it is allowed, so that it stays small and easy to review.
 //! Every function here is safe to call, and every `unsafe` block says why it
@@ -11,15 +12,20 @@
 
 #![cfg(target_os = "macos")]
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use objc2::{
-    MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, runtime::AnyObject, sel,
+    DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained,
+    runtime::AnyObject, sel,
 };
-use objc2_app_kit::NSApplication;
+use objc2_app_kit::{NSApplication, NSApplicationWillFinishLaunchingNotification};
 use objc2_foundation::{
-    NSActivityOptions, NSAppleEventDescriptor, NSAppleEventManager, NSObject,
-    NSObjectNSThreadPerformAdditions as _, NSObjectProtocol, NSProcessInfo, NSString,
+    NSActivityOptions, NSAppleEventDescriptor, NSAppleEventManager, NSNotification,
+    NSNotificationCenter, NSObject, NSObjectNSThreadPerformAdditions as _, NSObjectProtocol,
+    NSProcessInfo, NSString,
 };
 use objc2_quartz_core::CATransaction;
 use tracing::warn;
@@ -30,6 +36,18 @@ const CORE_EVENT_CLASS: u32 = u32::from_be_bytes(*b"aevt");
 /// An application that is already running was opened again:
 /// `kAEReopenApplication`.
 const REOPEN_APPLICATION: u32 = u32::from_be_bytes(*b"rapp");
+
+/// Files were opened with the application: `kAEOpenDocuments`.
+const OPEN_DOCUMENTS: u32 = u32::from_be_bytes(*b"odoc");
+
+/// The class of the events about links: `kInternetEventClass`.
+const INTERNET_EVENT_CLASS: u32 = u32::from_be_bytes(*b"GURL");
+
+/// A link was opened with the application: `kAEGetURL`.
+const GET_URL: u32 = u32::from_be_bytes(*b"GURL");
+
+/// The parameter that holds what an event is about: `keyDirectObject`.
+const DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
 
 define_class!(
     /// Receives the Apple events Amnis asks for.
@@ -104,6 +122,165 @@ pub fn show_window_on_reopen() {
     }
     // The manager does not keep its handlers alive, and this one is needed
     // for as long as the application runs.
+    std::mem::forget(handler);
+}
+
+/// Something the system asked Amnis to open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opened {
+    /// A file: opened from Finder, or dropped on the icon in the Dock.
+    File(PathBuf),
+    /// A link: clicked in a browser or in another application.
+    Link(String),
+}
+
+/// What [`OpenHandler`] keeps: where to take what was opened.
+struct OpenHandlerState {
+    deliver: Box<dyn Fn(Vec<Opened>)>,
+}
+
+define_class!(
+    /// Receives the files and links the system asks Amnis to open.
+    // SAFETY:
+    // - `NSObject` has no requirements for its subclasses.
+    // - `OpenHandler` does not implement `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "AmnisOpenHandler"]
+    #[ivars = OpenHandlerState]
+    struct OpenHandler;
+
+    impl OpenHandler {
+        /// Files were opened with Amnis.
+        // SAFETY: the Apple event manager calls a handler with the event and
+        // the reply to it, both descriptors, and expects nothing back. That
+        // is this signature.
+        #[unsafe(method(handleOpenDocuments:withReplyEvent:))]
+        fn handle_open_documents(
+            &self,
+            event: &NSAppleEventDescriptor,
+            _reply: &NSAppleEventDescriptor,
+        ) {
+            // The files come as a list, which counts from one.
+            let Some(files) = direct_object(event) else {
+                return;
+            };
+            let opened: Vec<Opened> = (1..=files.numberOfItems())
+                .filter_map(|index| files.descriptorAtIndex(index))
+                .filter_map(|file| file.fileURLValue())
+                .filter_map(|url| url.to_file_path())
+                .map(Opened::File)
+                .collect();
+            if !opened.is_empty() {
+                (self.ivars().deliver)(opened);
+            }
+        }
+
+        /// A link was opened with Amnis.
+        // SAFETY: the same signature as `handle_open_documents`.
+        #[unsafe(method(handleGetURL:withReplyEvent:))]
+        fn handle_get_url(&self, event: &NSAppleEventDescriptor, _reply: &NSAppleEventDescriptor) {
+            let link = direct_object(event).and_then(|link| link.stringValue());
+            if let Some(link) = link {
+                (self.ivars().deliver)(vec![Opened::Link(link.to_string())]);
+            }
+        }
+
+        /// The application is about to finish launching.
+        // SAFETY: the notification centre calls an observer with the
+        // notification and expects nothing back. That is this signature.
+        #[unsafe(method(applicationWillFinishLaunching:))]
+        fn will_finish_launching(&self, _notification: &NSNotification) {
+            self.install();
+        }
+    }
+
+    // SAFETY: the protocol asks for nothing beyond what `NSObject` provides.
+    unsafe impl NSObjectProtocol for OpenHandler {}
+);
+
+impl OpenHandler {
+    fn new(mtm: MainThreadMarker, deliver: Box<dyn Fn(Vec<Opened>)>) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(OpenHandlerState { deliver });
+        // SAFETY: `init` of `NSObject` takes no arguments and returns the
+        // object it was sent to, initialised.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    /// Takes over the events that ask to open files and links.
+    fn install(&self) {
+        let manager = NSAppleEventManager::sharedAppleEventManager();
+        // SAFETY: `setEventHandler:andSelector:forEventClass:andEventID:`
+        // takes an object, a selector that object responds to with the
+        // signature described on `handle_open_documents`, and two
+        // four-character codes, which are 32-bit integers. It returns
+        // nothing.
+        unsafe {
+            let _: () = msg_send![
+                &*manager,
+                setEventHandler: self,
+                andSelector: sel!(handleOpenDocuments:withReplyEvent:),
+                forEventClass: CORE_EVENT_CLASS,
+                andEventID: OPEN_DOCUMENTS,
+            ];
+            let _: () = msg_send![
+                &*manager,
+                setEventHandler: self,
+                andSelector: sel!(handleGetURL:withReplyEvent:),
+                forEventClass: INTERNET_EVENT_CLASS,
+                andEventID: GET_URL,
+            ];
+        }
+    }
+}
+
+/// What an Apple event is about: its direct object.
+fn direct_object(event: &NSAppleEventDescriptor) -> Option<Retained<NSAppleEventDescriptor>> {
+    // SAFETY: `paramDescriptorForKeyword:` takes a four-character code,
+    // which is a 32-bit integer, and returns a descriptor or nil.
+    unsafe { msg_send![event, paramDescriptorForKeyword: DIRECT_OBJECT] }
+}
+
+/// Has `deliver` called with the files and links the system asks Amnis to
+/// open: a torrent file opened from Finder, a magnet link clicked in a
+/// browser. That includes whatever Amnis was started for.
+///
+/// `deliver` is called on the main thread, and may be called before the
+/// application has a window.
+///
+/// Call it on the main thread before the application starts to run. The
+/// moment at which it takes over the events matters, and it picks it itself:
+/// AppKit installs its own handler for files while the application launches,
+/// and would replace one set before that, while one set after the launch
+/// would miss the very thing the application was started for. Measured on
+/// macOS 27, with handlers set at each of the three moments.
+///
+/// Further calls do nothing.
+pub fn deliver_opened_items(deliver: impl Fn(Vec<Opened>) + 'static) {
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        warn!("not on the main thread, so files and links opened with Amnis will not arrive");
+        return;
+    };
+    if INSTALLED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+
+    let handler = OpenHandler::new(mtm, Box::new(deliver));
+    // SAFETY: the observer responds to the selector, with the signature
+    // described on `will_finish_launching`. The name is that of a
+    // notification, and no object narrows down who may post it. The centre
+    // does not keep its observers alive, and this one is never released.
+    unsafe {
+        NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+            &handler,
+            sel!(applicationWillFinishLaunching:),
+            Some(NSApplicationWillFinishLaunchingNotification),
+            None,
+        );
+    }
+    // Needed for as long as the application runs.
     std::mem::forget(handler);
 }
 
@@ -210,6 +387,7 @@ mod tests {
         show_window_on_reopen();
         hide_windows();
         zoom_main_window();
+        deliver_opened_items(|_| panic!("nothing is opened in a test"));
     }
 
     #[test]

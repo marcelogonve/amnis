@@ -103,6 +103,12 @@ amnis ~/Downloads/example.torrent
 Only one Amnis runs at a time. If it is already running, the torrent opens in
 the window that is there, which comes to the front.
 
+On macOS, Amnis also opens `.torrent` files from Finder and magnet links from
+the browser. To have every torrent file open in Amnis, select one in Finder,
+choose File > Get Info, pick Amnis under "Open with" and click "Change All".
+Magnet links go to Amnis as long as no other application on the Mac asks for
+them too.
+
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+N` | Add a torrent from a link |
@@ -154,8 +160,9 @@ The workspace has three crates:
   only ever draws the latest snapshot and sends commands, so the interface
   never waits on the network or the disk.
 - `amnis-macos` holds the few things macOS only tells an application through
-  its Objective-C interfaces, such as a click on the Dock icon. It is the one
-  crate where `unsafe` is allowed, and it is empty on other systems.
+  its Objective-C interfaces, such as a click on the Dock icon or a file
+  opened from Finder. It is the one crate where `unsafe` is allowed, and it is
+  empty on other systems.
 
 ## Development
 
@@ -193,7 +200,7 @@ from the page of that run.
 Amnis is young. These are the next things on the list:
 
 - Opening magnet links and `.torrent` files from the browser and the file
-  manager.
+  manager on Windows and Linux, as on macOS.
 - A notification when a download completes.
 - Running in the background on Windows and Linux too, behind an icon in the
   system tray.

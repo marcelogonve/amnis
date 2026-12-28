@@ -3,7 +3,7 @@
 // A graphical application has no use for a console window on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, mpsc};
 
 use amnis::{App, Lifecycle, platform, theme};
 use amnis_core::{Claim, Engine, EngineConfig, Instance, Paths, Settings, TorrentSource, instance};
@@ -42,6 +42,22 @@ fn main() -> anyhow::Result<()> {
     };
     let settings = Settings::load(&paths.settings_file());
 
+    // What the system asks to open other than through the command line. It
+    // may ask before there is a window, so the torrents wait in a queue, and
+    // the interface is told about them once there is one to tell.
+    let (opened, from_system) = mpsc::channel();
+    let interface: Arc<OnceLock<egui::Context>> = Arc::default();
+    platform::deliver_opened_torrents({
+        let interface = interface.clone();
+        move |sources| {
+            if opened.send(sources).is_ok()
+                && let Some(ctx) = interface.get()
+            {
+                ctx.request_repaint();
+            }
+        }
+    });
+
     let options = eframe::NativeOptions {
         viewport: platform::viewport(),
         ..eframe::NativeOptions::default()
@@ -53,6 +69,8 @@ fn main() -> anyhow::Result<()> {
             theme::install(&creation.egui_ctx);
             platform::prepare_to_run_without_window();
             let ctx = creation.egui_ctx.clone();
+            // Only the first one is kept, and there is only this one.
+            let _ = interface.set(ctx.clone());
             instance.on_request({
                 let ctx = ctx.clone();
                 move || ctx.request_repaint()
@@ -69,6 +87,7 @@ fn main() -> anyhow::Result<()> {
                 app,
                 engine,
                 instance,
+                from_system,
                 lifecycle: Lifecycle::for_platform(),
             }))
         }),
@@ -82,6 +101,9 @@ struct Window {
     app: App,
     engine: Arc<Engine>,
     instance: Instance,
+    /// Torrents the system asked to open other than through the command
+    /// line.
+    from_system: mpsc::Receiver<Vec<TorrentSource>>,
     lifecycle: Lifecycle,
 }
 
@@ -89,10 +111,14 @@ impl eframe::App for Window {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // This runs before every frame, and on its own while the window is
         // hidden or covered, when `ui` is not called.
-        while let Some(sources) = self.instance.next_request() {
-            // An Amnis that was started while this one runs passed on what
-            // it was asked to open, which may be nothing but the window.
-            tracing::info!(torrents = sources.len(), "asked for by another instance");
+        // Torrents arrive from an Amnis that was started while this one runs,
+        // which may also ask for nothing but the window, and from the system.
+        while let Some(sources) = self
+            .instance
+            .next_request()
+            .or_else(|| self.from_system.try_recv().ok())
+        {
+            tracing::info!(torrents = sources.len(), "asked to open from outside");
             for source in sources {
                 self.app.open_source(source);
             }
