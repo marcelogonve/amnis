@@ -14,6 +14,7 @@ use eframe::egui::{
 use egui_phosphor::regular as icon;
 
 use crate::{
+    associations::Associations,
     platform,
     presentation::{self, Filter},
     theme::{self, GUTTER, Palette, STATUS_HEIGHT, TOOLBAR_HEIGHT},
@@ -74,6 +75,9 @@ pub struct App {
     settings: Settings,
     /// Where settings are saved, or `None` to keep them in memory only.
     settings_file: Option<PathBuf>,
+    /// The way to have the system open torrents with Amnis, on the systems
+    /// where the settings offer it.
+    associations: Option<Box<dyn Associations>>,
     applied_theme: Option<ThemeChoice>,
     filter: Filter,
     search: String,
@@ -102,6 +106,7 @@ impl App {
             backend,
             settings,
             settings_file,
+            associations: None,
             applied_theme: None,
             filter: Filter::All,
             search: String::new(),
@@ -122,6 +127,13 @@ impl App {
     /// which by default follows the platform.
     pub fn with_integrated_title_bar(mut self, integrated: bool) -> Self {
         self.integrated_title_bar = integrated;
+        self
+    }
+
+    /// Offers, in the settings, to have the system open torrent files and
+    /// magnet links with Amnis.
+    pub fn with_associations(mut self, associations: Box<dyn Associations>) -> Self {
+        self.associations = Some(associations);
         self
     }
 
@@ -478,7 +490,12 @@ impl App {
             Action::PickFile => self.pick_files(),
             Action::OpenSettings => {
                 if self.settings_dialog.is_none() {
-                    self.settings_dialog = Some(SettingsDialog::new(&self.settings));
+                    let mut dialog = SettingsDialog::new(&self.settings);
+                    if let Some(associations) = &self.associations {
+                        dialog = dialog
+                            .offering_to_open_torrents(associations.enabled(), associations.note());
+                    }
+                    self.settings_dialog = Some(dialog);
                 }
             }
         }
@@ -560,17 +577,36 @@ impl App {
 
         if let Some(dialog) = &mut self.settings_dialog {
             let outcome = dialog.show(ctx);
-            if let SettingsOutcome::PickFolder = outcome
-                && let Some(folder) = platform::pick_folder(&dialog.draft.download_dir)
-            {
-                dialog.draft.download_dir = folder;
+            let mut problem = None;
+            match outcome {
+                SettingsOutcome::PickFolder => {
+                    if let Some(folder) = platform::pick_folder(&dialog.draft.download_dir) {
+                        dialog.draft.download_dir = folder;
+                    }
+                }
+                SettingsOutcome::OpenTorrents(wanted) => {
+                    if let Some(associations) = &mut self.associations {
+                        if let Err(error) = associations.set_enabled(wanted) {
+                            problem = Some(format!(
+                                "Could not change which application opens torrents: {error:#}"
+                            ));
+                        }
+                        // The switch shows what the system says, whatever
+                        // was asked of it.
+                        dialog.set_opens_torrents(associations.enabled());
+                    }
+                }
+                SettingsOutcome::Pending | SettingsOutcome::Close => {}
             }
             let draft = dialog.draft.clone();
-            if let SettingsOutcome::Close = outcome {
+            if outcome == SettingsOutcome::Close {
                 self.settings_dialog = None;
             }
             if draft != self.settings {
                 self.update_settings(draft);
+            }
+            if let Some(problem) = problem {
+                self.warn(problem);
             }
         }
     }

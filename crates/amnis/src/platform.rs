@@ -11,6 +11,8 @@ use amnis_core::TorrentSource;
 use anyhow::Context as _;
 use eframe::egui::{Context, ViewportBuilder};
 
+use crate::associations::Associations;
+
 /// Whether the toolbar is drawn inside the window's title bar.
 pub const INTEGRATED_TITLE_BAR: bool = cfg!(target_os = "macos");
 
@@ -41,6 +43,15 @@ pub const STAYS_OPEN_WITHOUT_WINDOW: bool = cfg!(target_os = "macos");
 /// application next has something to do. Left alone, an idle window shows
 /// its old contents stretched to the new size until then.
 pub const REPAINTS_AFTER_RESIZE: bool = cfg!(target_os = "macos");
+
+/// Whether a window that cannot come to the front asks for attention.
+///
+/// macOS and Windows bring a window to the front when it asks. On Wayland a
+/// window cannot do that by itself, and on X11 the window manager may refuse.
+/// The window then asks for attention, and the desktop decides how to show
+/// it: a notice that the window is ready, or its entry in the task bar
+/// lighting up.
+pub const ASKS_FOR_ATTENTION: bool = cfg!(not(any(target_os = "macos", target_os = "windows")));
 
 /// How the action that shows a download in the file manager is called.
 pub const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
@@ -112,6 +123,32 @@ fn torrents_among(opened: Vec<amnis_macos::Opened>) -> Vec<TorrentSource> {
             },
         })
         .collect()
+}
+
+/// The way to have the system open torrent files and magnet links with
+/// Amnis, where Amnis arranges that itself and offers it in its settings.
+///
+/// That is Windows, where the registry is written to. macOS reads what Amnis
+/// opens from its bundle, and a Linux desktop from the menu entry that the
+/// package installs, so there is nothing to offer on either.
+pub fn associations() -> Option<Box<dyn Associations>> {
+    #[cfg(windows)]
+    {
+        use crate::associations::{RegisteredHandler, UserRegistry};
+
+        let executable = std::env::current_exe().ok()?;
+        let mut handler = RegisteredHandler::new(UserRegistry::software(), &executable)?;
+        // Amnis is unpacked, not installed, so it may have been started from
+        // another place than the one that was registered.
+        match handler.follow_executable() {
+            Ok(true) => tracing::info!("Windows now opens torrents with this Amnis"),
+            Ok(false) => {}
+            Err(error) => tracing::warn!("the registry could not be updated: {error:#}"),
+        }
+        Some(Box::new(handler))
+    }
+    #[cfg(not(windows))]
+    None
 }
 
 /// Gets the application ready to run without its window. Call it once the

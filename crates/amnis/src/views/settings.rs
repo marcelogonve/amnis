@@ -14,9 +14,21 @@ use crate::{
 const WIDTH: f32 = 440.0;
 const ROW_HEIGHT: f32 = 28.0;
 
+/// The label of the switch that has the system open torrents with Amnis.
+const OPENS_TORRENTS: &str = "Open torrent files and magnet links with Amnis";
+
+/// Whether the system opens torrent files and magnet links with Amnis.
+struct OpensTorrents {
+    on: bool,
+    /// What the user should know about it.
+    note: &'static str,
+}
+
 pub struct SettingsDialog {
     /// The settings as edited so far.
     pub draft: Settings,
+    /// Shown on the systems where Amnis is the one to tell the system.
+    opens_torrents: Option<OpensTorrents>,
     port: String,
     download_limit: String,
     upload_limit: String,
@@ -25,11 +37,14 @@ pub struct SettingsDialog {
 }
 
 /// What the user did with the dialog this frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsOutcome {
     Pending,
     Close,
     /// Let the user choose another default download folder.
     PickFolder,
+    /// Have the system open torrents with Amnis, or stop it from doing so.
+    OpenTorrents(bool),
 }
 
 impl SettingsDialog {
@@ -37,10 +52,26 @@ impl SettingsDialog {
         let limit = |limit: Option<u32>| limit.map(|kbps| kbps.to_string()).unwrap_or_default();
         Self {
             draft: settings.clone(),
+            opens_torrents: None,
             port: settings.listen_port.to_string(),
             download_limit: limit(settings.download_limit_kbps),
             upload_limit: limit(settings.upload_limit_kbps),
             scrolls: false,
+        }
+    }
+
+    /// Adds the switch that has the system open torrents with Amnis, in
+    /// the position the system reports, with `note` under it.
+    pub fn offering_to_open_torrents(mut self, on: bool, note: &'static str) -> Self {
+        self.opens_torrents = Some(OpensTorrents { on, note });
+        self
+    }
+
+    /// Puts that switch where the system says it is, which is not where the
+    /// user put it if the system could not be told.
+    pub fn set_opens_torrents(&mut self, on: bool) {
+        if let Some(opens) = &mut self.opens_torrents {
+            opens.on = on;
         }
     }
 
@@ -67,12 +98,19 @@ impl SettingsDialog {
 
         ui.add_space(4.0);
         // The body scrolls when the window is too short to show all of it.
-        let room = ui.ctx().content_rect().height() - 150.0;
+        let room = (ui.ctx().content_rect().height() - 150.0).max(120.0);
         let body = ScrollArea::vertical()
-            .max_height(room.max(120.0))
+            .max_height(room)
+            // A dialog offers its contents no more height than it had in the
+            // frame before, so a body that may shrink below what it needs
+            // grows back a little with every frame.
+            .min_scrolled_height(room)
             .auto_shrink([false, true])
             .show(ui, |ui| self.body(ui, &mut outcome));
-        self.scrolls = body.content_size.y > body.inner_rect.height() + 0.5;
+        // Measured against the room there is, not against the height the
+        // body was given: making way for the scroll bar must not be what
+        // makes the body too long to fit.
+        self.scrolls = body.content_size.y > room + 0.5;
 
         ui.add_space(10.0);
         ui.horizontal(|ui| {
@@ -116,6 +154,22 @@ impl SettingsDialog {
                 "Keep seeding when a download completes",
             );
         });
+
+        if let Some(opens) = &mut self.opens_torrents {
+            let was_on = opens.on;
+            row(ui, OPENS_TORRENTS, |ui| {
+                widgets::toggle(ui, &mut opens.on, OPENS_TORRENTS);
+            });
+            if opens.on != was_on {
+                *outcome = SettingsOutcome::OpenTorrents(opens.on);
+            }
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(opens.note)
+                    .size(11.5)
+                    .color(palette.text_muted),
+            );
+        }
 
         ui.add_space(14.0);
         widgets::section(ui, "Speed limits");

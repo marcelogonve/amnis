@@ -19,8 +19,8 @@ use amnis_core::{EngineState, Event, Preview, Snapshot, ThemeChoice, TorrentSour
 use eframe::egui::{Key, Modifiers};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use support::{
-    FakeBackend, WINDOW_SIZE, Window, file, harness, harness_with_title_bar, sample_snapshot,
-    settings,
+    FakeAssociations, FakeBackend, WINDOW_SIZE, Window, file, harness, harness_for,
+    harness_with_title_bar, sample_snapshot, settings,
 };
 
 fn output_dir() -> PathBuf {
@@ -99,6 +99,20 @@ fn render_screens() {
         window.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
         window.run();
         save(&mut window, &format!("settings-{suffix}"));
+
+        // The settings on a system that has to be told what Amnis opens.
+        let (_told, associations) = FakeAssociations::new(false);
+        let app = App::new(
+            FakeBackend::showing(sample_snapshot()),
+            settings(theme),
+            None,
+        )
+        .with_associations(associations);
+        let mut window = harness_for(app, WINDOW_SIZE);
+        window.run();
+        window.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+        window.run();
+        save(&mut window, &format!("settings-files-and-links-{suffix}"));
 
         let app = App::new(
             FakeBackend::showing(sample_snapshot()),

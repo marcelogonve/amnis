@@ -11,6 +11,7 @@ on:
     paths:
       - .github/workflows/release.yml
       - scripts/**
+      - packaging/**
       - about.toml
       - about.hbs
       # A new dependency may come under a license that is not accepted yet.
@@ -143,9 +144,58 @@ jobs:
           cargo build --release --locked -p amnis
           mkdir -p staging/amnis/licenses
           cp target/release/amnis staging/amnis/
+          # What puts Amnis in the application menu, for install.sh to use.
+          cp packaging/linux/install.sh packaging/linux/amnis.desktop staging/amnis/
+          cp crates/amnis/assets/icon/icon-256.png staging/amnis/amnis.png
           cp LICENSE-MIT LICENSE-APACHE THIRD-PARTY.md THIRD-PARTY-LICENSES.txt \
             crates/amnis/assets/fonts/Inter-LICENSE.txt staging/amnis/licenses/
           tar -C staging -czf "$PACKAGE" amnis
+      - name: Install from the Linux package
+        if: runner.os == 'Linux'
+        env:
+          PACKAGE: ${{ steps.package.outputs.file }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends desktop-file-utils xdg-utils
+          mkdir "$RUNNER_TEMP/unpacked" "$RUNNER_TEMP/home"
+          tar -xzf "$PACKAGE" -C "$RUNNER_TEMP/unpacked"
+          # An empty home, so that the desktop is asked about nothing but
+          # what the package installs.
+          export HOME="$RUNNER_TEMP/home"
+          unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CURRENT_DESKTOP
+          entry="$HOME/.local/share/applications/amnis.desktop"
+
+          # Installed, the desktop knows Amnis as one of the applications
+          # that open torrent files and magnet links.
+          "$RUNNER_TEMP/unpacked/amnis/install.sh"
+          test -x "$HOME/.local/bin/amnis"
+          test -f "$HOME/.local/share/icons/hicolor/256x256/apps/amnis.png"
+          desktop-file-validate "$entry"
+          grep -Fx "Exec=$HOME/.local/bin/amnis %U" "$entry"
+          types="application/x-bittorrent x-scheme-handler/magnet"
+          for type in $types; do
+            grep -Fx "$type=amnis.desktop;" "$HOME/.local/share/applications/mimeinfo.cache"
+          done
+
+          # Asked to, it becomes the one that opens them.
+          "$RUNNER_TEMP/unpacked/amnis/install.sh" --default
+          for type in $types; do
+            grep -E "^$type=amnis\.desktop;?$" "$HOME/.config/mimeapps.list"
+            test "$(xdg-mime query default "$type")" = amnis.desktop
+          done
+
+          "$RUNNER_TEMP/unpacked/amnis/install.sh" --uninstall
+          test ! -e "$HOME/.local/bin/amnis"
+          test ! -e "$entry"
+
+          # In a folder whose name needs it, the entry puts the program in
+          # quotes.
+          export HOME="$RUNNER_TEMP/a home"
+          mkdir "$HOME"
+          entry="$HOME/.local/share/applications/amnis.desktop"
+          "$RUNNER_TEMP/unpacked/amnis/install.sh"
+          desktop-file-validate "$entry"
+          grep -Fx "Exec=\"$HOME/.local/bin/amnis\" %U" "$entry"
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.package.outputs.file }}

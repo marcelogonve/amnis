@@ -7,18 +7,31 @@
 
 mod support;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use amnis::App;
 use amnis_core::{Command, Event, Preview, Settings, ThemeChoice, TorrentSource};
-use eframe::egui::{self, Key, Modifiers, Role};
-use egui_kittest::{Harness, kittest::Queryable as _};
+use eframe::egui::{self, Key, Modifiers, Role, accesskit::Toggled};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT as _, Queryable as _},
+};
 use support::{
-    FakeBackend, WINDOW_SIZE, Window, file, harness, harness_for, sample_snapshot, settings,
+    FakeAssociations, FakeBackend, WINDOW_SIZE, Window, file, harness, harness_for,
+    sample_snapshot, settings,
 };
 
 const MAGNET: &str = "magnet:?xt=urn:btih:cab507494d02ebb1178b38f2e9d7be299c86b862";
 const OTHER_MAGNET: &str = "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10";
+
+/// The switch that has the system open torrents with Amnis.
+const OPENS_TORRENTS: &str = "Open torrent files and magnet links with Amnis";
 
 const DEBIAN: &str = "debian-13.8.0-amd64-netinst.iso";
 const FILMS: &str = "Public Domain Film Collection";
@@ -353,6 +366,99 @@ fn settings_take_effect_as_they_change_and_are_saved() {
     assert_eq!(saved.theme, ThemeChoice::Dark);
 }
 
+/// The settings of an Amnis on a system that has to be told what Amnis
+/// opens, and what that system has been told.
+fn settings_with_the_switch(refuses: bool) -> (Arc<AtomicBool>, Harness<'static, Window>) {
+    let (told, associations) = FakeAssociations::new(refuses);
+    let app = App::new(
+        FakeBackend::showing(sample_snapshot()),
+        settings(ThemeChoice::Light),
+        None,
+    )
+    .with_associations(associations);
+    let mut window = harness_for(app, WINDOW_SIZE);
+    window.run();
+    window.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+    window.run();
+    (told, window)
+}
+
+fn switch_is_on(window: &Harness<'_, Window>) -> bool {
+    let switch = window.get_by_role_and_label(Role::Switch, OPENS_TORRENTS);
+    switch.accesskit_node().toggled() == Some(Toggled::True)
+}
+
+#[test]
+fn the_system_is_told_to_open_torrents_with_amnis_from_the_settings() {
+    let (told, mut window) = settings_with_the_switch(false);
+    assert!(!switch_is_on(&window));
+    assert!(window.query_by_label_contains("Default apps").is_some());
+
+    window
+        .get_by_role_and_label(Role::Switch, OPENS_TORRENTS)
+        .click();
+    window.run();
+    assert!(told.load(Ordering::Relaxed));
+    assert!(switch_is_on(&window));
+
+    window
+        .get_by_role_and_label(Role::Switch, OPENS_TORRENTS)
+        .click();
+    window.run();
+    assert!(!told.load(Ordering::Relaxed));
+    assert!(!switch_is_on(&window));
+}
+
+#[test]
+fn the_switch_starts_where_the_system_says_it_is() {
+    let (told, associations) = FakeAssociations::new(false);
+    told.store(true, Ordering::Relaxed);
+    let app = App::new(
+        FakeBackend::showing(sample_snapshot()),
+        settings(ThemeChoice::Light),
+        None,
+    )
+    .with_associations(associations);
+    let mut window = harness_for(app, WINDOW_SIZE);
+    window.run();
+    window.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+    window.run();
+
+    assert!(switch_is_on(&window));
+}
+
+#[test]
+fn a_system_that_cannot_be_told_is_reported_and_the_switch_stays_off() {
+    let (told, mut window) = settings_with_the_switch(true);
+
+    window
+        .get_by_role_and_label(Role::Switch, OPENS_TORRENTS)
+        .click();
+    window.run();
+
+    assert!(!told.load(Ordering::Relaxed));
+    assert!(!switch_is_on(&window));
+    assert!(
+        window
+            .query_by_label("Could not change which application opens torrents: access is denied")
+            .is_some()
+    );
+}
+
+#[test]
+fn the_switch_is_not_offered_where_the_system_needs_no_telling() {
+    let (_backend, mut window) = sample_window();
+    window.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+    window.run();
+
+    assert!(window.query_by_label("Done").is_some());
+    assert!(
+        window
+            .query_by_role_and_label(Role::Switch, OPENS_TORRENTS)
+            .is_none()
+    );
+}
+
 #[test]
 fn what_the_engine_reports_reaches_the_user() {
     let (backend, mut window) = sample_window();
@@ -380,9 +486,51 @@ fn what_the_engine_reports_reaches_the_user() {
 }
 
 #[test]
+fn the_settings_are_in_their_place_as_soon_as_they_open() {
+    // From the smallest window, in which the settings scroll, to ones in
+    // which they fit with room to spare.
+    for height in (400..=800).step_by(10).map(|height| height as f32) {
+        for with_switch in [false, true] {
+            let mut app = App::new(
+                FakeBackend::showing(sample_snapshot()),
+                settings(ThemeChoice::Light),
+                None,
+            );
+            if with_switch {
+                app = app.with_associations(FakeAssociations::new(false).1);
+            }
+            let mut window = harness_for(app, egui::vec2(960.0, height));
+            window.run();
+            window.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+            window.run();
+
+            // Nothing asks for another frame here. Drawn again all the
+            // same, as it is when the pointer moves, nothing may move.
+            let place = |window: &Harness<'_, Window>| {
+                (
+                    window.get_by_label("Close settings").rect(),
+                    window.get_by_label("Done").rect(),
+                )
+            };
+            let opened = place(&window);
+            window.run_steps(3);
+            assert_eq!(
+                place(&window),
+                opened,
+                "in a window {height} points high, switch: {with_switch}"
+            );
+            assert!(opened.1.bottom() <= height, "the footer is cut off");
+        }
+    }
+}
+
+#[test]
 fn every_dialog_fits_the_smallest_window() {
     let backend = FakeBackend::showing(sample_snapshot());
-    let app = App::new(backend.clone(), settings(ThemeChoice::Dark), None);
+    // With every setting there is, which is one more on some systems.
+    let (_told, associations) = FakeAssociations::new(false);
+    let app = App::new(backend.clone(), settings(ThemeChoice::Dark), None)
+        .with_associations(associations);
     let mut window = harness_for(app, egui::vec2(640.0, 400.0));
     window.run();
 

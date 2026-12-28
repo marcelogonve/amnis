@@ -1,7 +1,7 @@
 //! How the native window behaves around the interface: what closing it does,
 //! how it settles after a change of size, and how it comes back.
 
-use eframe::egui::{Context, Key, Modifiers, Vec2, ViewportCommand};
+use eframe::egui::{Context, Key, Modifiers, UserAttentionType, Vec2, ViewportCommand};
 
 use crate::platform;
 
@@ -20,6 +20,9 @@ pub struct Lifecycle {
     stays_open: bool,
     /// Whether the window is drawn again for a moment after a resize.
     repaints_after_resize: bool,
+    /// Whether a window that is asked for while another one has the focus
+    /// asks for attention, because it may not be allowed to take the focus.
+    asks_for_attention: bool,
     /// The time of the previous call, on the clock of the interface.
     last_time: Option<f64>,
     /// The size of the window the last time it was drawn.
@@ -35,16 +38,20 @@ pub struct Lifecycle {
 impl Lifecycle {
     /// The behaviour that suits the system Amnis is running on.
     pub fn for_platform() -> Self {
-        Self::new(
-            platform::STAYS_OPEN_WITHOUT_WINDOW,
-            platform::REPAINTS_AFTER_RESIZE,
-        )
+        Self {
+            asks_for_attention: platform::ASKS_FOR_ATTENTION,
+            ..Self::new(
+                platform::STAYS_OPEN_WITHOUT_WINDOW,
+                platform::REPAINTS_AFTER_RESIZE,
+            )
+        }
     }
 
     pub fn new(stays_open: bool, repaints_after_resize: bool) -> Self {
         Self {
             stays_open,
             repaints_after_resize,
+            asks_for_attention: false,
             last_time: None,
             last_size: None,
             settling_until: 0.0,
@@ -52,17 +59,35 @@ impl Lifecycle {
         }
     }
 
+    /// Has the window ask for attention when it is asked for without having
+    /// the focus, for systems where it may not be given the focus.
+    pub fn asking_for_attention(mut self) -> Self {
+        self.asks_for_attention = true;
+        self
+    }
+
     /// Brings the window back in front of the user, wherever it was put
     /// away: hidden, minimized or behind other windows.
     pub fn show(&mut self, ctx: &Context) {
         // A window that was about to be hidden stays.
         self.hide_when_windowed = false;
-        let minimized = ctx.input(|input| input.viewport().minimized.unwrap_or(false));
+        let (minimized, focused) = ctx.input(|input| {
+            let window = input.viewport();
+            (
+                window.minimized.unwrap_or(false),
+                window.focused.unwrap_or(false),
+            )
+        });
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         if minimized {
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
         }
         ctx.send_viewport_cmd(ViewportCommand::Focus);
+        if self.asks_for_attention && !focused {
+            ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
+                UserAttentionType::Informational,
+            ));
+        }
     }
 
     pub fn frame(&mut self, ctx: &Context) {
