@@ -114,6 +114,10 @@ amnis ~/Downloads/example.torrent
 
 On macOS, use `Cmd` in place of `Ctrl`.
 
+On macOS, closing the window does not stop Amnis: transfers go on, and a click
+on its icon in the Dock brings the window back. `Cmd+W` closes the window and
+`Cmd+Q` quits. On Windows and Linux, closing the window quits Amnis.
+
 ## Where things are kept
 
 | | macOS | Linux | Windows |
@@ -134,7 +138,7 @@ Two environment variables change this behaviour:
 
 ## How it is built
 
-The workspace has two crates:
+The workspace has three crates:
 
 - `amnis-core` contains everything that is not user interface: settings,
   paths, formatting and the engine. The engine runs a
@@ -144,6 +148,9 @@ The workspace has two crates:
 - `amnis` is the window, drawn with [egui](https://github.com/emilk/egui). It
   only ever draws the latest snapshot and sends commands, so the interface
   never waits on the network or the disk.
+- `amnis-macos` holds the few things macOS only tells an application through
+  its Objective-C interfaces, such as a click on the Dock icon. It is the one
+  crate where `unsafe` is allowed, and it is empty on other systems.
 
 ## Development
 
@@ -183,6 +190,8 @@ Amnis is young. These are the next things on the list:
 - Opening magnet links and `.torrent` files from the browser and the file
   manager.
 - A notification when a download completes.
+- Running in the background on Windows and Linux too, behind an icon in the
+  system tray.
 - Sorting the list, and per-torrent speed limits.
 - Tracker and peer details.
 - Applying network settings without a restart.

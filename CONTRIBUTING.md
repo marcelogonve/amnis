@@ -61,7 +61,9 @@ What is looked for in a review:
   which system you tried it.
 - **Accessibility.** Every control has a name that assistive technology can
   read. The tests fail on a control without one.
-- **No `unsafe`.** It is forbidden by a lint for the whole workspace.
+- **No `unsafe`.** A lint forbids it everywhere except in
+  `crates/amnis-macos`, the small crate that talks to macOS directly. There,
+  every unsafe block has a comment that says why it is sound.
 - **No `unwrap` outside tests.** Handle the error, or use `expect` with the
   reason it cannot fail.
 - **English.** Code, comments, commit messages and documentation.

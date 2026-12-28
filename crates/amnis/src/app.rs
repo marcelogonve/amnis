@@ -370,8 +370,7 @@ impl App {
                 Sense::click_and_drag(),
             );
             if background.double_clicked() {
-                let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
-                ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+                platform::toggle_maximized(&ctx);
             } else if background.drag_started() {
                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             }

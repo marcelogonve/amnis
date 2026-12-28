@@ -10,5 +10,7 @@ pub mod presentation;
 pub mod theme;
 mod views;
 pub mod widgets;
+pub mod window;
 
 pub use app::{Action, App};
+pub use window::Lifecycle;

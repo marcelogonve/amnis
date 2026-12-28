@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/amnis-core", "crates/amnis"]
+members = ["crates/amnis-core", "crates/amnis", "crates/amnis-macos"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,8 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/marcelogonve/amnis"
 authors = ["Marcelo Vega"]
 
+# `amnis-macos` is the one crate that does not take these lints: it holds the
+# little unsafe code that talking to macOS needs.
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

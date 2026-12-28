@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::Context as _;
-use eframe::egui::ViewportBuilder;
+use eframe::egui::{Context, ViewportBuilder};
 
 /// Whether the toolbar is drawn inside the window's title bar.
 pub const INTEGRATED_TITLE_BAR: bool = cfg!(target_os = "macos");
@@ -24,6 +24,22 @@ pub const WINDOW_BUTTONS_WIDTH: f32 = 80.0;
 /// cannot be moved without native code, so the bar is kept low enough for
 /// its controls to sit on nearly the same line.
 pub const INTEGRATED_TOOLBAR_HEIGHT: f32 = 38.0;
+
+/// Whether closing the window leaves the application running.
+///
+/// On macOS an application outlives its windows: the red button puts the
+/// window away and the Dock icon brings it back. Elsewhere nothing would
+/// lead back to a hidden window, so closing it quits.
+pub const STAYS_OPEN_WITHOUT_WINDOW: bool = cfg!(target_os = "macos");
+
+/// Whether the window has to be drawn again for a moment after it changes
+/// size.
+///
+/// On macOS a frame drawn at the end of a resize is handed to the system
+/// together with the resize itself, and only reaches the screen when the
+/// application next has something to do. Left alone, an idle window shows
+/// its old contents stretched to the new size until then.
+pub const REPAINTS_AFTER_RESIZE: bool = cfg!(target_os = "macos");
 
 /// How the action that shows a download in the file manager is called.
 pub const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
@@ -55,6 +71,43 @@ pub fn viewport() -> ViewportBuilder {
             .with_title_shown(false)
     } else {
         viewport
+    }
+}
+
+/// Gets the application ready to run without its window. Call it once the
+/// window exists.
+pub fn prepare_to_run_without_window() {
+    #[cfg(target_os = "macos")]
+    {
+        amnis_macos::show_window_on_reopen();
+        amnis_macos::keep_working_while_hidden();
+    }
+}
+
+/// Takes the window off the screen without waiting for the next frame.
+///
+/// Only macOS needs it, where quitting from the menu or the Dock does not go
+/// through the window. Elsewhere the frame that closes the window hides it.
+pub fn hide_window_now() {
+    #[cfg(target_os = "macos")]
+    amnis_macos::hide_windows();
+}
+
+/// Maximizes the window, or puts it back to the size it had before.
+pub fn toggle_maximized(ctx: &Context) {
+    // macOS animates the change and redraws the window along the way, but
+    // only when it is asked outside the handling of an event.
+    #[cfg(target_os = "macos")]
+    {
+        let _ = ctx;
+        amnis_macos::zoom_main_window();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        use eframe::egui::ViewportCommand;
+
+        let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+        ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
     }
 }
 
