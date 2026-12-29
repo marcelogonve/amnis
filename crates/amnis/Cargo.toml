@@ -26,7 +26,7 @@ amnis-macos = { path = "../amnis-macos" }
 # This version shares the libraries it is built on with the rest of the
 # program.
 [target.'cfg(windows)'.dependencies]
-windows-registry = "0.6"
+windows-registry = "0.101"
 
 [dev-dependencies]
 amnis-core = { path = "../amnis-core", features = ["test-util"] }
